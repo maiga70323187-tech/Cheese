@@ -88,6 +88,10 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         editor = Editor(loadInitialProject())
         restorePrefs()
         buildUi()
+        if (isCharacter && intent?.getBooleanExtra(EXTRA_START_IMAGE, false) == true) {
+            intent.removeExtra(EXTRA_START_IMAGE)
+            pickImage()
+        }
         if (!prefs.getBoolean("helpShown", false)) {
             prefs.edit().putBoolean("helpShown", true).apply()
             showHelp()
@@ -137,14 +141,17 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
 
     // ------------------------------------------------------------------ Stockage
 
-    private val repo by lazy { ProjectRepository(this) }
+    /** Fiche personnage ouverte depuis « Mes personnages » (enregistrée dans la bibliothèque de personnages). */
+    private val isCharacter: Boolean get() = intent?.getBooleanExtra(EXTRA_CHARACTER, false) == true
+    private val repo by lazy { ProjectRepository(this, if (isCharacter) "characters" else "projects") }
+    private val charRepo by lazy { ProjectRepository(this, "characters") }
     private lateinit var currentFile: File
 
     /** Projet transmis par la page d'accueil, sinon dernier projet ouvert, sinon nouveau projet. */
     private fun loadInitialProject(): Project {
         val candidates = listOfNotNull(
             intent?.getStringExtra(EXTRA_FILE)?.let { File(it) },
-            prefs.getString("last", null)?.let { File(repo.dir, it) },
+            if (isCharacter) null else prefs.getString("last", null)?.let { File(repo.dir, it) },
         )
         for (f in candidates) {
             if (!f.exists()) continue
@@ -165,7 +172,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
     private fun saveCurrent(silent: Boolean) {
         try {
             repo.save(editor.project, currentFile)
-            prefs.edit().putString("last", currentFile.name).apply()
+            if (!isCharacter) prefs.edit().putString("last", currentFile.name).apply()
             if (!silent) toast("Projet enregistré : ${editor.project.name}")
         } catch (e: Exception) {
             toast("Échec de l'enregistrement : ${e.message}")
@@ -250,7 +257,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
 
     /** Options propres à l'outil actif (sélection, styles, remplissage, pivot…). */
     private fun refreshContext() {
-        val key = "${editor.boneAdjust}|${editor.currentArt}|${editor.layer?.bones?.size}|${editor.pointEdit}|${editor.boneIK}|${editor.motionPath != null}|${editor.selection.size}|${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
+        val key = "${editor.eraserWhole}|${editor.boneAdjust}|${editor.currentArt}|${editor.layer?.bones?.size}|${editor.pointEdit}|${editor.boneIK}|${editor.motionPath != null}|${editor.selection.size}|${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
             "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}"
         if (key == contextKey) return
         contextKey = key
@@ -333,6 +340,10 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
                 add("◆ Clé d'os") { if (!editor.setBoneKey()) toast("Aucun os sur ce calque") }
                 add("◇ Clé d'os") { if (!editor.deleteBoneKey()) toast("Pas de clé d'os sur cette image") }
                 add("🗑 Tous les os") { if (!editor.clearBones()) toast("Aucun os sur ce calque") }
+            }
+            Tool.ERASER -> add(if (editor.eraserWhole) "Gomme : élément entier" else "Gomme : précise (sous la gomme)", "Précise : efface seulement ce qui est sous la gomme") {
+                editor.eraserWhole = !editor.eraserWhole
+                editor.notifyChanged()
             }
             Tool.STAMP -> add(if (editor.clipboard.isEmpty()) "Presse-papiers vide : copiez des traits (Sélection)" else "Touchez pour poser ${editor.clipboard.size} élément(s)") {}
             Tool.TEXT -> add("Touchez la scène pour écrire · ${com.pixelpro.anim.model.Fonts.NAMES[editor.textFont]}") {}
@@ -757,10 +768,11 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         stopPlayback()
         val items = listOf<Pair<String, () -> Unit>>(
             "🏠  Accueil — mes projets" to { goHome() },
+            "🧍  Insérer un personnage de ma bibliothèque…" to { showInsertCharacter() },
+            "🔄  Mettre à jour les personnages de ce projet" to { updateCharacters() },
             "💾  Enregistrer" to { saveCurrent(silent = false) },
             "💾  Enregistrer sous…" to { showSaveAs() },
             "⚙️  Paramètres du projet…" to { showProjectSettings() },
-            "🧍  Importer un personnage (PNG/JPG) avec rig automatique…" to { pickCharacter() },
             "🖼  Importer une image (référence / rotoscopie)…" to { pickImage() },
             "🔊  Son : importer / régler (voix, musique)…" to { dialogs.showAudio { pickAudio() } },
             "📚  Bibliothèque : éléments et poses…" to { dialogs.showLibrary() },
@@ -781,7 +793,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
             "ℹ️  À propos" to { showAbout() },
         )
         AlertDialog.Builder(this)
-            .setTitle(editor.project.name)
+            .setTitle(if (isCharacter) "🧍 Personnage : ${editor.project.name}" else editor.project.name)
             .setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
             .show()
     }
@@ -1009,7 +1021,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
             🪣 Remplir : peint la zone fermée par un ou plusieurs traits (trous fermés), dégradés possibles ; toucher une zone peinte change sa couleur
             ✥ Transfo. : déplacer / pivoter / agrandir le calque ou la caméra ; mode Pivot pour placer l'articulation ; trajectoire affichée
             🦴 Os : créez un squelette (Créer), animez-le (Animer, IK), replacez les articulations (Ajuster) ; 🎚 contrôleurs, 📏 limites anatomiques
-            🧍 Menu › Importer un personnage : rig automatique complet (visage, membres, doigts, orteils) d'un PNG transparent ou JPG à fond uni
+            🧍 Personnages : créez-les depuis l'accueil (pantin type à redessiner), riggez-les, puis Menu › Insérer un personnage dans n'importe quel projet
 
             TIMELINE
             ● dessin · A/B… dessin substitué · ─ maintien · ◆ clé (bleu linéaire, violet lissé, rouge maintien) · 🚩 repère · 🔊 son
@@ -1053,46 +1065,6 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         }
     }
 
-    private fun pickCharacter() {
-        val i = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "image/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-        }
-        try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(Intent.createChooser(i, "Choisir le personnage (PNG transparent conseillé)"), REQ_CHARACTER)
-        } catch (e: ActivityNotFoundException) {
-            toast("Aucune application de galerie disponible")
-        }
-    }
-
-    /** Import d'un personnage : retrait du fond uni si besoin, rig complet automatique, rapport. */
-    fun importCharacter(bmp0: Bitmap, name: String, onDone: (() -> Unit)? = null) {
-        val pr = progressDialog("Analyse du personnage…", 1)
-        Thread {
-            try {
-                var bmp = bmp0.copy(Bitmap.Config.ARGB_8888, false)
-                var note = ""
-                if (!com.pixelpro.anim.engine.AutoRig.hasTransparency(bmp)) {
-                    bmp = com.pixelpro.anim.engine.AutoRig.removeBackground(bmp)
-                    note = "Fond uni retiré automatiquement (JPG / sans transparence)"
-                }
-                val rect = Renderer().imageRect(bmp, editor.project, RectF())
-                val rig = com.pixelpro.anim.engine.AutoRig.rig(bmp, rect)
-                val data = ProjectIO.encodeBitmap(bmp)
-                val finalBmp = bmp
-                runOnUiThread {
-                    pr.dialog.dismiss()
-                    editor.addRiggedCharacter(finalBmp, data, name, rig)
-                    dialogs.showRigReport(if (note.isEmpty()) rig.report else listOf(note) + rig.report)
-                    onDone?.invoke()
-                }
-            } catch (e: Exception) {
-                runOnUiThread { pr.dialog.dismiss(); alert("Rig automatique impossible", e.message ?: e.toString()) }
-            }
-        }.start()
-    }
-
     private fun pickAudio() {
         val i = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = "audio/*"
@@ -1117,18 +1089,6 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
-        if (requestCode == REQ_CHARACTER && resultCode == RESULT_OK && uri != null) {
-            Thread {
-                try {
-                    val bmp = decodeSampled(uri, 2048)
-                    val n = displayName(uri).substringBeforeLast('.').ifBlank { "Personnage" }
-                    runOnUiThread { importCharacter(bmp, n) }
-                } catch (e: Exception) {
-                    runOnUiThread { alert("Import impossible", e.message ?: e.toString()) }
-                }
-            }.start()
-            return
-        }
         if (requestCode == REQ_AUDIO && resultCode == RESULT_OK && uri != null) {
             dialogs.importAudio(uri, displayName(uri))
             return
@@ -1140,7 +1100,14 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
                 val bmp = decodeSampled(uri, 2048)
                 val enc = ProjectIO.encodeBitmap(bmp)
                 runOnUiThread {
-                    editor.addImageLayer(bmp, enc, "Référence ${editor.project.layers.count { it.type == LayerType.IMAGE } + 1}")
+                    editor.addImageLayer(bmp, enc, if (isCharacter) "Corps (image)" else "Référence ${editor.project.layers.count { it.type == LayerType.IMAGE } + 1}")
+                    if (isCharacter) {
+                        editor.layer?.let { l -> editor.project.layers.firstOrNull { it.type == LayerType.IMAGE && it.image === bmp }?.let { it.opacity = 1f; editor.selectLayer(editor.project.layers.indexOf(it)) } }
+                        editor.tool = Tool.BONE
+                        editor.notifyChanged()
+                        toast("Image ajoutée : tracez les os avec l'outil Os (mode Créer), puis réglez les limites 📏")
+                        return@runOnUiThread
+                    }
                     toast("Image ajoutée en arrière-plan (opacité 60 %, modifiable)")
                 }
             } catch (e: Exception) {
@@ -1458,6 +1425,40 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         }.start()
     }
 
+    private fun showInsertCharacter() {
+        Thread {
+            val list = runCatching { charRepo.list() }.getOrDefault(emptyList())
+                .filter { !isCharacter || it.file != currentFile }
+            runOnUiThread {
+                if (list.isEmpty()) { alert("Aucun personnage", "Créez d'abord un personnage depuis l'accueil (section « Mes personnages »)."); return@runOnUiThread }
+                AlertDialog.Builder(this).setTitle("Insérer un personnage")
+                    .setItems(list.map { "🧍 ${it.name}" }.toTypedArray()) { _, w ->
+                        try {
+                            val ch = charRepo.load(list[w].file)
+                            editor.insertCharacter(ch, list[w].name)
+                            toast("« ${list[w].name} » inséré : déplacez-le avec Transfo. sur son calque 🧍, animez ses parties")
+                        } catch (e: Exception) {
+                            alert("Insertion impossible", e.message ?: e.toString())
+                        }
+                    }.show()
+            }
+        }.start()
+    }
+
+    private fun updateCharacters() {
+        val ids = editor.charactersInProject()
+        if (ids.isEmpty()) { toast("Aucun personnage de la bibliothèque dans ce projet"); return }
+        var up = 0; var add = 0; var missing = 0
+        for (id in ids) {
+            val f = charRepo.findCharacter(id)
+            if (f == null) { missing++; continue }
+            val (u, a) = editor.updateCharacter(charRepo.load(f))
+            up += u; add += a
+        }
+        alert("Personnages mis à jour", "$up partie(s) mise(s) à jour, $add ajoutée(s)" + (if (missing > 0) "\n$missing personnage(s) introuvable(s) dans la bibliothèque" else "") +
+            "\nL'animation du projet (clés, poses, bouches) est conservée.")
+    }
+
     private fun showShortcuts() {
         alert(
             "Raccourcis clavier (tablette, Chromebook)",
@@ -1527,9 +1528,10 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
 
     companion object {
         const val EXTRA_FILE = "project_file"
+        const val EXTRA_CHARACTER = "is_character"
+        const val EXTRA_START_IMAGE = "start_image"
         private const val REQ_IMAGE = 41
         private const val REQ_AUDIO = 42
-        private const val REQ_CHARACTER = 43
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val BG = 0xFF121318.toInt()

@@ -6,15 +6,15 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 | Accueil | Éditeur (portrait) | Éditeur (paysage) |
 |---|---|---|
-| <img src="docs/captures/home_portrait.png" width="220"> | <img src="docs/captures/ui_autorig.png" width="220"> | <img src="docs/captures/ui_landscape.png" width="440"> |
+| <img src="docs/captures/home_portrait.png" width="220"> | <img src="docs/captures/home_characters.png" width="220"> | <img src="docs/captures/ui_landscape.png" width="440"> |
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-2.2.0.apk`](dist/PixelProAnim-2.2.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-2.3.0.apk`](dist/PixelProAnim-2.3.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
 
-## Fonctions (v2.2.0)
+## Fonctions (v2.3.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :
@@ -49,9 +49,13 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
   - **planche de sprites** + JSON ;
   - image unique.
 - **Vue** : zoom, rotation, miroir, grille et zones de sécurité, plein écran, interface portrait et paysage.
+- **Nouveautés 2.3** :
+  - **🧍 Mes personnages** : créer (pantin articulé à redessiner, fiche vierge ou image), rigger, enregistrer, puis **insérer dans n'importe quel projet** ; une mise à jour de la fiche se répercute dans les projets sans perdre l'animation ;
+  - limites anatomiques par calque (le coude se plie de 0° à 150°, jamais à l'envers) ;
+  - **gomme précise** : n'efface que ce qui est sous la gomme (traits coupés, zones trouées) ;
+  - rig automatique retiré pour le moment.
 - **Nouveautés 2.2** :
-  - **🧍 Import d'un personnage PNG / JPG avec rig automatique** des cheveux aux orteils (56 os : visage, membres, 10 doigts, orteils) ;
-  - **limites anatomiques** (le coude se plie de 0° à 150°, jamais à l'envers), contrôleurs de pose, mode « Ajuster » ;
+  - limites anatomiques des os, contrôleurs de pose, mode « Ajuster » ;
   - l'image se plie avec ses os grâce à une déformation par maillage ;
   - pistes son multiples mixées ;
   - couches d'art Trait / Couleur / Dessus / Dessous ;

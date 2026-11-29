@@ -36,6 +36,8 @@ import kotlin.math.roundToInt
 class HomeActivity : Activity() {
 
     private lateinit var repo: ProjectRepository
+    private lateinit var charRepo: ProjectRepository
+    private var characters: List<ProjectInfo> = emptyList()
     private var projects: List<ProjectInfo> = emptyList()
     private var loading = true
     private var toast: Toast? = null
@@ -45,6 +47,7 @@ class HomeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         repo = ProjectRepository(this)
+        charRepo = ProjectRepository(this, "characters")
         render()
     }
 
@@ -61,8 +64,10 @@ class HomeActivity : Activity() {
     private fun reload() {
         Thread {
             val list = runCatching { repo.list() }.getOrDefault(emptyList())
+            val chars = runCatching { charRepo.list() }.getOrDefault(emptyList())
             runOnUiThread {
                 projects = list
+                characters = chars
                 loading = false
                 render()
             }
@@ -71,8 +76,11 @@ class HomeActivity : Activity() {
 
     // ------------------------------------------------------------------ Navigation
 
-    private fun open(f: File) {
-        startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_FILE, f.absolutePath))
+    private fun open(f: File, character: Boolean = false, startImage: Boolean = false) {
+        startActivity(Intent(this, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_FILE, f.absolutePath)
+            .putExtra(MainActivity.EXTRA_CHARACTER, character)
+            .putExtra(MainActivity.EXTRA_START_IMAGE, startImage))
     }
 
     private fun createAndOpen(s: ProjectSettings) {
@@ -147,6 +155,18 @@ class HomeActivity : Activity() {
             }, LinearLayout.LayoutParams(WRAP, WRAP).apply { rightMargin = px(8) })
         }
         root.addView(HorizontalScrollView(this).apply { addView(chips); isHorizontalScrollBarEnabled = false })
+
+        // Personnages
+        root.addView(text("🧍 Mes personnages" + if (loading) "" else "  (${characters.size})", 16f, TEXT, true).apply { setPadding(0, px(18), 0, px(4)) })
+        root.addView(text("Créez, riggez et réutilisez vos personnages dans tous vos projets (Menu › Insérer un personnage).", 12f, TEXT_DIM).apply { setPadding(0, 0, 0, px(6)) })
+        val charRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        charRow.addView(text("＋\nNouveau\npersonnage", 13f, 0xFF15161A.toInt(), true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(ACCENT)
+            setOnClickListener { newCharacter() }
+        }, LinearLayout.LayoutParams(px(110), px(150)).apply { rightMargin = px(8) })
+        for (c in characters) charRow.addView(characterCard(c), LinearLayout.LayoutParams(px(110), px(150)).apply { rightMargin = px(8) })
+        root.addView(HorizontalScrollView(this).apply { addView(charRow); isHorizontalScrollBarEnabled = false })
 
         // Liste des projets
         val count = if (loading) "" else "  (${projects.size})"
@@ -253,6 +273,73 @@ class HomeActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------------ Personnages
+
+    private fun characterCard(info: ProjectInfo): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(PANEL)
+            setPadding(px(6), px(6), px(6), px(6))
+            isClickable = true
+            setOnClickListener { open(info.file, character = true) }
+            setOnLongClickListener { characterOptions(info); true }
+        }
+        val thumb = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; background = rounded(0xFF0E0F13.toInt(), 8f) }
+        card.addView(thumb, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        info.thumb?.let { tf -> Thread { BitmapFactory.decodeFile(tf.absolutePath)?.let { b -> runOnUiThread { thumb.setImageBitmap(b) } } }.start() }
+        card.addView(text(info.name, 12f, TEXT, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, px(4), 0, 0) })
+        return card
+    }
+
+    private fun newCharacter() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(22), px(8), px(22), 0) }
+        val name = EditText(this).apply { setSingleLine(); setText("Personnage ${characters.size + 1}"); selectAll() }
+        box.addView(name, LinearLayout.LayoutParams(MATCH, WRAP))
+        val bases = listOf(
+            "Pantin articulé à redessiner (recommandé) : tête, bouche A–X, torse, bras, mains, jambes, pieds, déjà reliés avec pivots et limites",
+            "Vierge : je dessine et je rigge moi-même",
+            "À partir d'une image (PNG transparent) : puis j'ajoute les os",
+        )
+        val rg = android.widget.RadioGroup(this)
+        bases.forEachIndexed { i, t -> rg.addView(android.widget.RadioButton(this).apply { id = 7000 + i; text = t; textSize = 13f }) }
+        rg.check(7000)
+        box.addView(rg)
+        AlertDialog.Builder(this)
+            .setTitle("Nouveau personnage")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Créer") { _, _ ->
+                val n = name.text.toString().trim().ifEmpty { "Personnage" }
+                val p = when (rg.checkedRadioButtonId - 7000) {
+                    0 -> com.pixelpro.anim.engine.Puppet.newCharacterProject(n)
+                    else -> com.pixelpro.anim.model.Project.createDefault(n, 1080, 1920).also { it.layers[0].name = "Corps"; it.characterId = java.util.UUID.randomUUID().toString() }
+                }
+                val f = charRepo.create(p)
+                open(f, character = true, startImage = rg.checkedRadioButtonId == 7002)
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun characterOptions(info: ProjectInfo) {
+        val items = arrayOf("✏️  Ouvrir / modifier le rig", "✏️  Renommer", "⧉  Dupliquer (nouveau personnage indépendant)", "📤  Exporter / partager (.ppa)", "🗑  Supprimer")
+        AlertDialog.Builder(this).setTitle("🧍 " + info.name)
+            .setItems(items) { _, w ->
+                when (w) {
+                    0 -> open(info.file, character = true)
+                    1 -> rename(info, charRepo)
+                    2 -> runSafely("Duplication impossible") {
+                        val f = charRepo.duplicate(info.file)
+                        val p = charRepo.load(f)
+                        p.characterId = java.util.UUID.randomUUID().toString()
+                        charRepo.save(p, f)
+                        toast("Copie créée")
+                    }
+                    3 -> share(info)
+                    4 -> confirmDelete(info, charRepo)
+                }
+            }.show()
+    }
+
     // ------------------------------------------------------------------ Gestion d'un projet
 
     private fun showOptions(info: ProjectInfo) {
@@ -271,7 +358,7 @@ class HomeActivity : Activity() {
             .show()
     }
 
-    private fun rename(info: ProjectInfo) {
+    private fun rename(info: ProjectInfo, r: ProjectRepository = repo) {
         val e = EditText(this).apply { setSingleLine(); setText(info.name); selectAll() }
         val box = LinearLayout(this).apply { setPadding(px(22), px(8), px(22), 0); addView(e, LinearLayout.LayoutParams(MATCH, WRAP)) }
         AlertDialog.Builder(this)
@@ -279,18 +366,18 @@ class HomeActivity : Activity() {
             .setView(box)
             .setPositiveButton("Renommer") { _, _ ->
                 val n = e.text.toString().trim()
-                if (n.isNotEmpty() && n != info.name) runSafely("Renommage impossible") { repo.rename(info.file, n) }
+                if (n.isNotEmpty() && n != info.name) runSafely("Renommage impossible") { r.rename(info.file, n) }
             }
             .setNegativeButton("Annuler", null)
             .show()
     }
 
-    private fun confirmDelete(info: ProjectInfo) {
+    private fun confirmDelete(info: ProjectInfo, r: ProjectRepository = repo) {
         AlertDialog.Builder(this)
             .setTitle("Supprimer « ${info.name} » ?")
             .setMessage("Le projet et tous ses dessins seront définitivement effacés. Pensez à l'exporter (.ppa) si vous voulez en garder une copie.")
             .setPositiveButton("Supprimer") { _, _ ->
-                repo.delete(info.file)
+                r.delete(info.file)
                 if (getSharedPreferences("pixelpro_anim", MODE_PRIVATE).getString("last", null) == info.file.name) {
                     getSharedPreferences("pixelpro_anim", MODE_PRIVATE).edit().remove("last").apply()
                 }
@@ -360,7 +447,9 @@ class HomeActivity : Activity() {
         if (requestCode != REQ_IMPORT || resultCode != RESULT_OK || uri == null) return
         Thread {
             try {
-                val f = contentResolver.openInputStream(uri)?.use { repo.import(it) } ?: error("Fichier illisible")
+                val text = contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() } ?: error("Fichier illisible")
+                val imported = com.pixelpro.anim.model.ProjectIO.fromJson(text)
+                val f = (if (imported.characterId != null) charRepo else repo).create(imported)
                 runOnUiThread { toast("Projet importé : ${f.nameWithoutExtension}"); reload() }
             } catch (e: Exception) {
                 runOnUiThread {

@@ -31,9 +31,13 @@ data class ProjectInfo(
  *   projects/.thumbs/<nom>.png    vignette (image 1)
  *   projects/.thumbs/<nom>.json   métadonnées pour un affichage rapide de la liste
  */
-class ProjectRepository(context: Context) {
+class ProjectRepository(context: Context, folder: String = "projects") {
 
-    val dir: File = File(context.filesDir, "projects").apply { mkdirs() }
+    val dir: File = File(context.filesDir, folder).apply { mkdirs() }
+
+    /** Fiche personnage portant cet identifiant (bibliothèque de personnages). */
+    fun findCharacter(id: String): File? = dir.listFiles { f -> f.name.endsWith(ProjectIO.EXT) }
+        ?.firstOrNull { f -> runCatching { org.json.JSONObject(f.readText()).optString("characterId") == id }.getOrDefault(false) }
     private val side: File = File(dir, ".thumbs").apply { mkdirs() }
 
     fun safeName(n: String) =

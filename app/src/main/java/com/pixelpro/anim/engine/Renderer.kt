@@ -187,13 +187,13 @@ class Renderer {
                 if (layer.bones.isNotEmpty() && layer.boneKeys.isNotEmpty()) {
                     val ang = layer.boneAnglesAt(frame)
                     if (ang.any { it != 0f }) {
-                        val r = RectF(imageRect(b, p, dst))
+                        val r = RectF(layerImageRect(layer, b, p, dst))
                         val skin = SkinCache.get(layer, b, r)
                         c.drawBitmapMesh(b, skin.mw, skin.mh, skin.deform(BoneDeformer(layer.bones, ang)), 0, null, 0, bmpPaint)
                         return
                     }
                 }
-                drawImageFit(c, b, p)
+                c.drawBitmap(b, null, layerImageRect(layer, b, p, dst), bmpPaint)
             }
             LayerType.VECTOR -> {
                 val key = layer.keyAt(frame) ?: return
@@ -254,6 +254,12 @@ class Renderer {
             else -> { pt.style = Paint.Style.FILL; c.drawCircle(8f, 8f, 3f, pt) }
         }
         t
+    }
+
+    /** Cadre d'une image de calque : cadre mémorisé (personnage inséré) ou ajusté à la scène. */
+    fun layerImageRect(l: Layer, b: Bitmap, p: Project, out: RectF): RectF {
+        l.imageRect?.let { out.set(it); return out }
+        return imageRect(b, p, out)
     }
 
     /** Rectangle d'affichage d'une image de référence dans la scène. */

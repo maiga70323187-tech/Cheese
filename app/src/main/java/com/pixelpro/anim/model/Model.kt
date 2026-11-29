@@ -495,6 +495,18 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
     var clip = false
     /** Masque inversé : le calque est caché là où le calque du dessous a du contenu. */
     var clipInvert = false
+    /** Limites anatomiques de rotation du calque (pantin découpé), en degrés ; null = libre. */
+    var rotMin: Float? = null
+    var rotMax: Float? = null
+    /** Personnage d'origine (bibliothèque) : identifiant, et vrai pour le calque racine du personnage. */
+    var sourceCharacter: String? = null
+    var characterRoot = false
+
+    fun clampRotation(t: Transform): Transform {
+        val lo = rotMin; val hi = rotMax
+        if (lo == null || hi == null) return t
+        return t.copy(rotation = t.rotation.coerceIn(lo, hi))
+    }
     var effects = LayerEffects()
     var particles: ParticleSettings? = null
 
@@ -504,6 +516,8 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
 
     var image: Bitmap? = null
     var imageData: String? = null
+    /** Cadre fixe de l'image en coordonnées locales (null = ajustée à la scène du projet). */
+    var imageRect: RectF? = null
 
     /** Squelette de déformation et clés d'angles (une valeur par os, en degrés, relative au repos). */
     var bones: MutableList<Bone> = mutableListOf()
@@ -533,10 +547,14 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
     fun drawingAt(frame: Int): Drawing? = drawings.floorEntry(frame)?.value
 
     /** Dessins distincts du calque (bibliothèque de substitution), dans l'ordre d'apparition. */
+    /** Réserve : dessins disponibles pour la substitution mais exposés sur aucune image (ex. bouches A–X). */
+    var reserve: MutableList<Drawing> = mutableListOf()
+
     fun pool(): List<Drawing> {
         val seen = IdentityHashMap<Drawing, Boolean>()
         val out = ArrayList<Drawing>()
         for (d in drawings.values) if (seen.put(d, true) == null) out.add(d)
+        for (d in reserve) if (seen.put(d, true) == null) out.add(d)
         return out
     }
 
@@ -562,14 +580,17 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
         val l = Layer(name, type, if (keepId) id else newId())
         l.visible = visible; l.opacity = opacity; l.locked = locked
         l.parentId = parentId; l.pivotX = pivotX; l.pivotY = pivotY; l.depth = depth
+        l.rotMin = rotMin; l.rotMax = rotMax; l.sourceCharacter = sourceCharacter; l.characterRoot = characterRoot
         l.blend = blend; l.clip = clip; l.clipInvert = clipInvert; l.effects = effects; l.particles = particles
         val map = IdentityHashMap<Drawing, Drawing>()
         val d = TreeMap<Int, Drawing>()
         for ((k, v) in drawings) d[k] = map.getOrPut(v) { v.copy() }
+        l.reserve = reserve.map { r -> map.getOrPut(r) { r.copy() } }.toMutableList()
         l.drawings = d
         l.transforms = TreeMap(transforms)
         l.image = image
         l.imageData = imageData
+        l.imageRect = imageRect?.let { RectF(it) }
         l.bones = bones.toMutableList()
         l.limitsOn = limitsOn
         l.controllers = controllers.toMutableList()
@@ -618,6 +639,8 @@ class Project(
     var frameCount: Int = 24,
 ) {
     var background: Int = Color.WHITE
+    /** Identifiant stable d'un personnage de bibliothèque (null pour un projet ordinaire). */
+    var characterId: String? = null
     val layers = mutableListOf<Layer>()
     val palette = mutableListOf<Int>()
     /** Repères temporels : image → libellé. */
@@ -706,6 +729,7 @@ class Project(
     fun deepCopy(): Project {
         val p = Project(name, width, height, fps, frameCount)
         p.background = background
+        p.characterId = characterId
         layers.forEach { p.layers.add(it.deepCopy()) }
         p.palette.addAll(palette)
         p.markers = TreeMap(markers)

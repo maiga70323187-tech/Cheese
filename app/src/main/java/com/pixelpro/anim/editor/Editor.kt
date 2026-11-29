@@ -78,6 +78,8 @@ class Editor(initial: Project) {
     var boneIK = false
     /** Mode « Ajuster » de l'outil Os : déplacer les articulations du squelette au repos. */
     var boneAdjust = false
+    /** Gomme : false = précise (efface seulement sous la gomme), true = élément entier. */
+    var eraserWhole = false
     /** Couche d'art des nouveaux traits (voir Art). */
     var currentArt = com.pixelpro.anim.model.Art.LINE
     var pointEdit = false
@@ -591,7 +593,7 @@ class Editor(initial: Project) {
     fun setTransformValue(t: Transform) {
         val l = layer ?: return
         checkpoint()
-        l.transforms[frame] = t
+        l.transforms[frame] = l.clampRotation(t)
         notifyChanged()
     }
 
@@ -766,7 +768,7 @@ class Editor(initial: Project) {
     fun applyPose(pose: Map<String, Transform>): Int {
         checkpoint()
         var n = 0
-        for (l in project.layers) pose[l.name]?.let { l.transforms[frame] = it; n++ }
+        for (l in project.layers) pose[l.name]?.let { l.transforms[frame] = l.clampRotation(it); n++ }
         notifyChanged()
         return n
     }
@@ -923,26 +925,6 @@ class Editor(initial: Project) {
 
     // ---------- Son ----------
 
-    // ---------- Personnage riggé automatiquement ----------
-
-    /** Ajoute un personnage importé (image + squelette complet + contrôleurs) au-dessus du calque actif. */
-    fun addRiggedCharacter(bmp: Bitmap, data: String, name: String, rig: com.pixelpro.anim.engine.AutoRig.Result): Layer {
-        checkpoint()
-        val l = Layer(name, LayerType.IMAGE)
-        l.image = bmp
-        l.imageData = data
-        l.bones = rig.bones.toMutableList()
-        l.controllers = rig.controllers.toMutableList()
-        l.limitsOn = true
-        insertAboveCurrent(l)
-        tool = Tool.BONE
-        boneAnimate = true
-        boneAdjust = false
-        boneIK = true
-        notifyChanged()
-        return l
-    }
-
     /**
      * Déplace une articulation au repos (mode Ajuster) : le début de l'os `i`, ou son extrémité si `tip`.
      * Les os reliés (parent dont l'extrémité coïncide, enfants qui partent de l'extrémité) suivent.
@@ -994,6 +976,100 @@ class Editor(initial: Project) {
         notifyChanged()
         return true
     }
+
+    // ---------- Personnages de bibliothèque ----------
+
+    /**
+     * Insère un personnage (projet-personnage de la bibliothèque) : copie de ses calques avec leurs rigs,
+     * sous un calque racine « 🧍 Nom » qui permet de déplacer / mettre à l'échelle tout le personnage.
+     */
+    fun insertCharacter(ch: Project, name: String): Layer {
+        checkpoint()
+        val id = ch.characterId ?: ch.name
+        val src = ch.layers.filter { it.type != LayerType.CAMERA && !it.characterRoot }
+        val ids = HashMap<String, String>()
+        val copies = src.map { s -> s.deepCopy(keepId = false).also { ids[s.id] = it.id } }
+        val root = Layer("🧍 $name")
+        root.drawings[0] = Drawing("1")
+        root.sourceCharacter = id
+        root.characterRoot = true
+        val renderer = com.pixelpro.anim.engine.Renderer()
+        copies.forEachIndexed { i, c ->
+            c.parentId = src[i].parentId?.let { ids[it] } ?: root.id
+            c.sourceCharacter = id
+            // Garder la géométrie de la fiche : pivot au centre de la fiche, image dans son cadre d'origine
+            if (c.pivotX == null || c.pivotY == null) { c.pivotX = ch.width / 2f; c.pivotY = ch.height / 2f }
+            c.image?.let { b -> if (c.imageRect == null) c.imageRect = RectF(renderer.imageRect(b, ch, RectF())) }
+        }
+        // Adapter la taille de la fiche personnage au format du projet (centrée)
+        val k = minOf(project.width / ch.width.toFloat(), project.height / ch.height.toFloat())
+        root.transforms[0] = Transform(
+            tx = k * (project.width / 2f - ch.width / 2f), ty = k * (project.height / 2f - ch.height / 2f), sx = k, sy = k,
+        )
+        var at = (layerIndex + 1).coerceIn(0, project.layers.size)
+        project.layers.add(at++, root)
+        for (c in copies) project.layers.add(at++, c)
+        layerIndex = project.layers.indexOf(root)
+        project.frameCount = maxOf(project.frameCount, project.lastUsedFrame() + 1)
+        clearSelection()
+        notifyChanged()
+        return root
+    }
+
+    /**
+     * Met à jour toutes les copies d'un personnage depuis sa fiche : dessins, rig (os, pivots, limites,
+     * contrôleurs), effets. L'animation du projet (clés de transformation, clés d'os, expositions) est conservée.
+     * @return nombre de calques mis à jour et ajoutés.
+     */
+    fun updateCharacter(ch: Project): Pair<Int, Int> {
+        val id = ch.characterId ?: return 0 to 0
+        val roots = project.layers.filter { it.characterRoot && it.sourceCharacter == id }
+        if (roots.isEmpty()) return 0 to 0
+        checkpoint()
+        var updated = 0
+        var added = 0
+        for (root in roots) {
+            val group = project.layers.filter { it !== root && it.sourceCharacter == id && project.isDescendant(it, root) }
+            val byName = group.associateBy { it.name }
+            val srcLayers = ch.layers.filter { it.type != LayerType.CAMERA && !it.characterRoot }
+            val idMap = HashMap<String, String>()   // id fiche → id projet
+            for (s in srcLayers) byName[s.name]?.let { idMap[s.id] = it.id }
+            for (s in srcLayers) {
+                val target = byName[s.name]
+                if (target != null) {
+                    val fresh = s.deepCopy(keepId = false)
+                    // Dessins : mêmes images de début que dans la fiche ; expositions propres au projet conservées si possible
+                    val byDrawingName = fresh.pool().associateBy { it.name }
+                    val newDrawings = java.util.TreeMap<Int, Drawing>()
+                    for ((f, d) in target.drawings) newDrawings[f] = byDrawingName[d.name] ?: fresh.drawingAt(0) ?: d
+                    target.drawings = if (newDrawings.isEmpty()) fresh.drawings else newDrawings
+                    target.reserve = fresh.pool().filter { d -> target.drawings.values.none { it === d } }.toMutableList()
+                    target.image = fresh.image; target.imageData = fresh.imageData
+                    if (target.bones.size != fresh.bones.size) target.boneKeys.clear()
+                    target.bones = fresh.bones; target.controllers = fresh.controllers; target.limitsOn = fresh.limitsOn
+                    target.pivotX = fresh.pivotX; target.pivotY = fresh.pivotY
+                    target.rotMin = fresh.rotMin; target.rotMax = fresh.rotMax
+                    target.effects = fresh.effects; target.blend = fresh.blend; target.clip = fresh.clip; target.clipInvert = fresh.clipInvert
+                    for (k in target.transforms.keys.toList()) target.transforms[k] = target.clampRotation(target.transforms[k]!!)
+                    updated++
+                } else {
+                    // Nouvelle partie dans la fiche : ajoutée au personnage
+                    val c = s.deepCopy(keepId = false)
+                    c.sourceCharacter = id
+                    c.parentId = s.parentId?.let { idMap[it] } ?: root.id
+                    idMap[s.id] = c.id
+                    val last = (group.maxOfOrNull { project.layers.indexOf(it) } ?: project.layers.indexOf(root))
+                    project.layers.add(last + 1, c)
+                    added++
+                }
+            }
+        }
+        notifyChanged()
+        return updated to added
+    }
+
+    /** Identifiants des personnages de bibliothèque présents dans le projet. */
+    fun charactersInProject(): Set<String> = project.layers.filter { it.characterRoot }.mapNotNull { it.sourceCharacter }.toSet()
 
     // ---------- Pistes son ----------
 

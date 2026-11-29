@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.os.Looper
 import com.pixelpro.anim.editor.Editor
 import com.pixelpro.anim.editor.Tool
-import com.pixelpro.anim.engine.AutoRig
 import com.pixelpro.anim.export.AudioTools
 import com.pixelpro.anim.export.FrameRenderer
 import com.pixelpro.anim.model.Art
@@ -83,62 +82,5 @@ class Lot5Test {
         val horiz = (20 until 60).count { y -> (cb.getPixel(100, y) ushr 24) > 128 }
         assertTrue("trait horizontal : $horiz px", horiz in 8..20)          // ≈ 20 × sin(45°)
         assertTrue(ProjectIO.fromJson(ProjectIO.toJson(p)).layers[0].drawings[0]!!.strokes[1].art == Art.COLOUR)
-    }
-
-    @Test
-    fun controllersRespectLimitsAndJointAdjustment() {
-        val e = Editor(Project.createDefault("R", 400, 800))
-        val rig = AutoRig.rig(AutoRigTest.character(), android.graphics.RectF(0f, 0f, 400f, 800f))
-        val l = e.addRiggedCharacter(AutoRigTest.character(), "x", "Héros", rig)
-        assertEquals(Tool.BONE, e.tool)
-        val ci = l.controllers.indexOfFirst { it.name == "Fermer la main G" }
-        e.applyController(ci, 1f)
-        val a = l.boneAnglesAt(e.frame)
-        for (i in a.indices) assertTrue("${l.bones[i].name} hors limites", a[i] in l.bones[i].minA - 0.01f..l.bones[i].maxA + 0.01f)
-        val idx = l.bones.indexOfFirst { it.name == "Index G 1" }
-        assertTrue(abs(a[idx]) > 40f)
-        // Tentative d'hyperextension du coude : ramenée à la limite
-        val el = l.bones.indexOfFirst { it.name == "Avant-bras G" }
-        val bad = a.copyOf().also { it[el] = 120f }
-        e.setBoneAngles(bad)
-        assertEquals(l.bones[el].maxA, l.boneAnglesAt(e.frame)[el], 0.01f)
-        // Ajuster le coude : le bras (parent) s'allonge jusqu'au nouveau point, l'avant-bras repart de là
-        val bras = l.bones.indexOfFirst { it.name == "Bras G" }
-        e.moveJoint(el, tip = false, x = 320f, y = 330f)
-        assertEquals(320f, l.bones[el].x, 0.01f)
-        assertEquals(320f, l.bones[bras].tipX, 0.5f)
-        assertEquals(330f, l.bones[bras].tipY, 0.5f)
-        // Contrôleur créé depuis la pose
-        assertTrue(e.controllerFromPose("Ma pose"))
-    }
-
-    @Test
-    @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
-    fun importCharacterInEditor() {
-        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
-        ShadowDialog.getLatestDialog()?.dismiss()
-        val p = a.editor.project
-        p.width = 1080; p.height = 1920
-        a.editor.notifyChanged()
-        a.importCharacter(AutoRigTest.character(), "Héros")
-        repeat(80) {
-            Thread.sleep(50)
-            shadowOf(Looper.getMainLooper()).idle()
-            if (a.editor.project.layers.any { it.name == "Héros" }) return@repeat
-        }
-        repeat(5) { Thread.sleep(30); shadowOf(Looper.getMainLooper()).idle() }
-        val l = a.editor.project.layers.first { it.name == "Héros" }
-        assertEquals(LayerType.IMAGE, l.type)
-        assertTrue(l.bones.size > 50)
-        (ShadowDialog.getLatestDialog())?.dismiss()
-        // Pose : fermer la main D, plier le coude G, lever le bras D, pencher la tête
-        for (n in listOf("Plier le coude G", "Lever le bras D", "Pencher la tête", "Fermer la main D")) {
-            a.editor.applyController(l.controllers.indexOfFirst { it.name == n }, 0.8f)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-        val root = a.window.decorView
-        val bmp = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-        root.draw(Canvas(bmp))
-        File("build/screens").apply { mkdirs() }.resolve("ui_autorig.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

@@ -47,7 +47,7 @@ object SvgExporter {
             sb.append("""<g id="${esc(l.name)}" opacity="${n(l.opacity * t.alpha)}" transform="matrix(${n(v[Matrix.MSCALE_X])} ${n(v[Matrix.MSKEW_Y])} ${n(v[Matrix.MSKEW_X])} ${n(v[Matrix.MSCALE_Y])} ${n(v[Matrix.MTRANS_X])} ${n(v[Matrix.MTRANS_Y])})">""").append('\n')
             when (l.type) {
                 LayerType.IMAGE -> l.image?.let { b ->
-                    val r = Renderer().imageRect(b, p, RectF())
+                    val r = Renderer().layerImageRect(l, b, p, RectF())
                     val data = l.imageData ?: ProjectIO.encodeBitmap(b)
                     val mime = if (b.hasAlpha()) "image/png" else "image/jpeg"
                     sb.append("""<image x="${n(r.left)}" y="${n(r.top)}" width="${n(r.width())}" height="${n(r.height())}" xlink:href="data:$mime;base64,$data"/>""").append('\n')

@@ -639,11 +639,11 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         val mx = (e.getX(0) + e.getX(1)) / 2f
         val my = (e.getY(0) + e.getY(1)) / 2f
         val v = viewVectorToParent(l, mx - startMidX, my - startMidY)
-        l.transforms[editor.frame] = base.copy(
+        l.transforms[editor.frame] = l.clampRotation(base.copy(
             tx = base.tx + v[0], ty = base.ty + v[1],
             rotation = base.rotation + da * (if (mirrored) -1f else 1f),
             sx = (base.sx * s).coerceIn(0.02f, 50f), sy = (base.sy * s).coerceIn(0.02f, 50f),
-        )
+        ))
         editor.notifyChanged()
     }
 
@@ -722,6 +722,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
                     Tool.LINE, Tool.RECT, Tool.ELLIPSE -> { shapeX0 = lp[0]; shapeY0 = lp[1]; live = null }
                     Tool.ERASER -> {
                         erasedOnce = false
+                        eraseTrail.clear()
                         cursorX = x; cursorY = y
                         eraseAt(lp[0], lp[1])
                     }
@@ -812,7 +813,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             Tool.SELECT -> selectUp(x, y)
             Tool.BONE -> boneUp()
             Tool.TRANSFORM -> baseT = null
-            Tool.ERASER -> cursorX = -1f
+            Tool.ERASER -> { cursorX = -1f; finishErase() }
         }
         if (editor.tool != Tool.POLYLINE) live = null
         invalidate()
@@ -997,21 +998,80 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     // ---- Gomme, remplissage, pipette
 
+    private val eraseTrail = FloatList()
+
     private fun eraseAt(lx: Float, ly: Float) {
         val l = editor.layer ?: return
         val d = l.drawingAt(editor.frame) ?: return
         val r = eraserRadiusLocal()
         var changed = false
+        if (editor.eraserWhole) {
+            var i = d.strokes.size - 1
+            while (i >= 0) {
+                if (d.strokes[i].hitTest(lx, ly, r)) {
+                    if (!erasedOnce) { editor.checkpoint(); erasedOnce = true }
+                    d.strokes.removeAt(i)
+                    changed = true
+                }
+                i--
+            }
+        } else {
+            // Gomme précise : les traits sont coupés sous la gomme ; les zones peintes sont trouées au relâcher
+            eraseTrail.add(lx); eraseTrail.add(ly)
+            var i = d.strokes.size - 1
+            while (i >= 0) {
+                val res = com.pixelpro.anim.engine.Eraser.eraseLine(d.strokes[i], lx, ly, r)
+                if (res != null) {
+                    if (!erasedOnce) { editor.checkpoint(); erasedOnce = true }
+                    d.strokes.removeAt(i)
+                    d.strokes.addAll(i, res)
+                    changed = true
+                }
+                i--
+            }
+        }
+        if (changed) { editor.clearSelection(); editor.notifyChanged() } else invalidate()
+    }
+
+    /** Fin du geste de gomme précise : trouer les zones peintes et formes remplies traversées. */
+    private fun finishErase() {
+        val trail = eraseTrail.toArray()
+        eraseTrail.clear()
+        if (editor.eraserWhole || trail.isEmpty()) return
+        val l = editor.layer ?: return
+        val d = l.drawingAt(editor.frame) ?: return
+        val r = eraserRadiusLocal()
+        val tb = RectF(trail[0], trail[1], trail[0], trail[1])
+        var k = 0
+        while (k + 1 < trail.size) { tb.union(trail[k], trail[k + 1]); k += 2 }
+        tb.inset(-r, -r)
+        var changed = false
         var i = d.strokes.size - 1
         while (i >= 0) {
-            if (d.strokes[i].hitTest(lx, ly, r)) {
-                if (!erasedOnce) { editor.checkpoint(); erasedOnce = true }
-                d.strokes.removeAt(i)
-                changed = true
+            var s = d.strokes[i]
+            if (s.fillColor != null && s.kind != ShapeKind.REGION && s.isClosable && RectF.intersects(s.bounds(), tb)) {
+                val parts = com.pixelpro.anim.engine.Eraser.splitFill(s)
+                if (parts.size == 2) {
+                    val res = com.pixelpro.anim.engine.Eraser.eraseRegion(parts[0], trail, r)
+                    if (res != null) {
+                        if (!erasedOnce) { editor.checkpoint(); erasedOnce = true }
+                        d.strokes.removeAt(i)
+                        d.strokes.addAll(i, res + parts[1])
+                        changed = true
+                    }
+                }
+            } else if (s.kind == ShapeKind.REGION) {
+                val res = com.pixelpro.anim.engine.Eraser.eraseRegion(s, trail, r)
+                if (res != null) {
+                    if (!erasedOnce) { editor.checkpoint(); erasedOnce = true }
+                    d.strokes.removeAt(i)
+                    d.strokes.addAll(i, res)
+                    changed = true
+                }
             }
             i--
         }
-        if (changed) { editor.clearSelection(); editor.notifyChanged() } else invalidate()
+        if (changed) { editor.clearSelection(); editor.notifyChanged() }
     }
 
     private fun applyFillStyle(s: Stroke): Stroke =

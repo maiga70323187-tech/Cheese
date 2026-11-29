@@ -33,6 +33,7 @@ object ProjectIO {
         o.put("fps", p.fps)
         o.put("frameCount", p.frameCount)
         o.put("background", p.background)
+        p.characterId?.let { o.put("characterId", it) }
         o.put("palette", JSONArray().apply { p.palette.forEach { put(it) } })
         if (p.markers.isNotEmpty()) o.put("markers", JSONArray().apply { p.markers.forEach { (f, l) -> put(JSONArray().put(f).put(l)) } })
         if (p.audioTracks.isNotEmpty()) o.put("tracks", JSONArray().apply {
@@ -60,9 +61,13 @@ object ProjectIO {
         if (l.blend != BlendMode.NORMAL) lo.put("blend", l.blend.name)
         if (l.clip) lo.put("clip", true)
         if (l.clipInvert) lo.put("clipInv", true)
+        if (l.rotMin != null && l.rotMax != null) lo.put("rotLim", JSONArray().put(r(l.rotMin!!)).put(r(l.rotMax!!)))
+        l.sourceCharacter?.let { lo.put("srcChar", it) }
+        if (l.characterRoot) lo.put("charRoot", true)
         if (!l.effects.isEmpty) lo.put("fx", fxToJson(l.effects))
         l.particles?.let { lo.put("particles", particlesToJson(it)) }
         l.imageData?.let { lo.put("image", it) }
+        l.imageRect?.let { lo.put("imgRect", JSONArray().put(r(it.left)).put(r(it.top)).put(r(it.right)).put(r(it.bottom))) }
         val pool = l.pool()
         val index = IdentityHashMap<Drawing, Int>()
         val pa = JSONArray()
@@ -171,6 +176,7 @@ object ProjectIO {
             o.optInt("fps", 12), o.optInt("frameCount", 24),
         )
         p.background = o.optInt("background", -1)
+        p.characterId = o.optString("characterId", "").ifEmpty { null }
         o.optJSONArray("palette")?.let { a -> for (i in 0 until a.length()) p.palette.add(a.getInt(i)) }
         o.optJSONArray("markers")?.let { a ->
             for (i in 0 until a.length()) { val m = a.getJSONArray(i); p.markers[m.getInt(0)] = m.getString(1) }
@@ -202,8 +208,14 @@ object ProjectIO {
         l.blend = runCatching { BlendMode.valueOf(lo.optString("blend", "NORMAL")) }.getOrDefault(BlendMode.NORMAL)
         l.clip = lo.optBoolean("clip", false)
         l.clipInvert = lo.optBoolean("clipInv", false)
+        lo.optJSONArray("rotLim")?.let { l.rotMin = it.getDouble(0).toFloat(); l.rotMax = it.getDouble(1).toFloat() }
+        l.sourceCharacter = lo.optString("srcChar", "").ifEmpty { null }
+        l.characterRoot = lo.optBoolean("charRoot", false)
         lo.optJSONObject("fx")?.let { l.effects = fxFromJson(it) }
         lo.optJSONObject("particles")?.let { l.particles = particlesFromJson(it) }
+        lo.optJSONArray("imgRect")?.let { a ->
+            l.imageRect = android.graphics.RectF(a.getDouble(0).toFloat(), a.getDouble(1).toFloat(), a.getDouble(2).toFloat(), a.getDouble(3).toFloat())
+        }
         if (lo.has("image")) {
             l.imageData = lo.getString("image")
             l.image = decodeBitmap(l.imageData!!)
@@ -222,6 +234,8 @@ object ProjectIO {
                 val e = ex.getJSONArray(j)
                 pool.getOrNull(e.getInt(1))?.let { l.drawings[e.getInt(0)] = it }
             }
+            val used = java.util.IdentityHashMap<Drawing, Boolean>().also { m -> l.drawings.values.forEach { m[it] = true } }
+            l.reserve = pool.filter { !used.containsKey(it) }.toMutableList()
         } else {
             // Format v1 : un dessin par clé
             val da = lo.optJSONArray("drawings") ?: JSONArray()

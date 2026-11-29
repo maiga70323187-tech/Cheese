@@ -1,4 +1,4 @@
-# Couverture du cahier des charges (version 2.2.0)
+# Couverture du cahier des charges (version 2.3.0)
 
 **Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
 **Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
@@ -21,7 +21,7 @@
 |---|---|---|---|
 | 01 | Image par image | ✅ | Dessins, exposition, pelure d'oignon, duplication, intervalles par morphing |
 | 02 | Cut-out | ✅ | Un calque par partie, parenté, pivots, clés interpolées, poses |
-| 03 | Rigging | ✅ | Rig automatique depuis un PNG/JPG, limites anatomiques, IK, contrôleurs de pose, hiérarchie FK |
+| 03 | Rigging | ✅ | Pantin articulé type, bibliothèque de personnages réutilisables, limites anatomiques (calques et os), IK, contrôleurs, hiérarchie FK |
 | 04 | Dessin et illustration | ✅ | Vectoriel, 4 styles de pinceau, formes, texte, dégradés |
 | 05 | Compositing | 🟡 | Calques, modes de fusion, masques, effets ; pas de vue nodale |
 | 06 | Motion design | ✅ | Texte animé, clés (position, rotation, échelle, opacité), interpolations, particules |
@@ -38,7 +38,8 @@
 - ✅ Substitution de dessins, verrouillage sélectif.
 - 🟡 Squelettes articulés : os de déformation par calque.
 - ✅ Cinématique inverse (IK) sur les chaînes d'os : on tire l'extrémité, la chaîne suit.
-- ✅ **Rig automatique** d'un personnage importé (PNG transparent ou JPG à fond uni), des cheveux aux orteils : colonne, cou, tête, mâchoire, sourcils, cheveux et mèches, clavicules, bras, avant-bras, mains, 5 doigts × 3 phalanges par main, cuisses, jambes, pieds, orteils (56 os).
+- ✅ **Bibliothèque de personnages** : création (pantin articulé type, fiche vierge ou image), rig, enregistrement, insertion dans tous les projets, mise à jour qui conserve l'animation.
+- ✅ **Limites anatomiques par calque** pour les pantins découpés, en plus des limites d'os.
 - ✅ **Contraintes anatomiques** : limites de rotation par articulation, symétrisées gauche / droite, appliquées en rotation directe, en IK et sur les clés (par exemple coude de 0° à 150°, jamais à l'envers ; genou de 0° à 140°), modifiables et désactivables.
 - ✅ **Contrôleurs de pose** (équivalent simplifié des Attribute Controllers) : fermer la main, plier coude et genou, lever le bras, pencher la tête, hausser les sourcils, pencher le buste, plus des contrôleurs créés depuis une pose.
 - ✅ Mode « Ajuster » : replacer les articulations au doigt.
@@ -186,26 +187,23 @@
 
    Vérifier la fluidité de la lecture, puis réduire le débit des particules si besoin.
 
-## Rig automatique d'un personnage importé — fonctionnement et limites
+## Bibliothèque de personnages (v2.3)
 
-**Usage** : Menu › « Importer un personnage (PNG/JPG) avec rig automatique ».
+- **Créer** : Accueil › « Mes personnages » › ＋ Nouveau personnage. Trois points de départ :
+  - le **pantin articulé type**, déjà relié et à redessiner : bassin, torse, cou, tête, bouche avec 8 bouches A–X en réserve, bras, avant-bras, mains, cuisses, jambes, pieds ;
+  - une fiche **vierge** ;
+  - une **image** PNG à laquelle on ajoute des os.
+- **Rigger** : calques liés parent → enfant, pivots aux articulations, **limites anatomiques de rotation par calque** (par exemple avant-bras de 0° à 150° de flexion), os et limites d'os, contrôleurs de pose.
+- **Enregistrer** : la fiche est enregistrée automatiquement dans la bibliothèque de personnages, avec sa vignette.
+- **Réutiliser** : dans n'importe quel projet, Menu › « Insérer un personnage ». Le personnage arrive sous un calque racine « 🧍 Nom » qui le déplace et le met à l'échelle en entier, et il est adapté au format du projet.
+- **Mettre à jour** : après une retouche de la fiche, Menu › « Mettre à jour les personnages de ce projet ». Les dessins et le rig sont remplacés et les nouvelles parties ajoutées ; l'animation du projet (clés, poses, bouches) est conservée.
+- **Transférer** : exportez et importez le `.ppa` d'un personnage. Il est rangé automatiquement dans la bibliothèque de personnages.
 
-**Ce qui est fait automatiquement**
-1. Retrait du fond uni si l'image n'est pas transparente (JPG).
-2. Silhouette : tête et cou (rétrécissement), épaules, entrejambe et hanches (séparation des jambes).
-3. Bras et jambes suivis par un **chemin médian** : coudes, poignets, genoux et chevilles sont placés au centre du membre, même plié. Les bras ne peuvent pas « descendre » dans les jambes, ni les jambes « remonter » dans le torse.
-4. Bouts des doigts et orteils : extrémités du contour, autour de la paume. Si les doigts sont collés, ils sont placés en éventail.
-5. Cheveux longs : continuité de la couleur des cheveux sous la tête.
-6. Limites anatomiques et contrôleurs de pose.
+## Rig automatique
 
-**Conditions pour un bon résultat**
-- Personnage vu de face, bras écartés du corps (pose en A ou en T), jambes séparées, doigts écartés.
-- Image nette d'au moins 600 px de haut.
+Retiré de l'application en v2.3 à la demande du porteur de projet. Le code reste dans l'historique Git (version 2.2.0) pour une reprise ultérieure.
 
-**Ensuite** : outil Os › mode « Ajuster » pour corriger une articulation, « Animer » + IK pour poser, et 🎚 Contrôleurs.
+## Gomme (v2.3)
 
-**Limites connues**
-- Un dessin unique ne contient pas ce qui est caché : lever un bras très haut étire un peu l'aisselle.
-- Ouvrir la bouche ou cligner des yeux demande des dessins de substitution (bouches A–X) : aucun os ne peut inventer l'intérieur de la bouche.
-- Pour les styles très éloignés d'un humain (animaux, créatures), le squelette est posé selon des proportions humaines et doit être ajusté.
-- G / D = gauche / droite du personnage vu de face.
+- **Précise** (par défaut) : n'efface que ce qui est sous la gomme. Les traits sont coupés en morceaux (pression conservée), les zones peintes et formes remplies sont trouées.
+- **Élément entier** : l'ancien comportement, à choisir dans la barre de l'outil.

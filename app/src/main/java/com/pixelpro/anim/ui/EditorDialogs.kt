@@ -637,7 +637,7 @@ class EditorDialogs(private val h: DialogHost) {
             .setPositiveButton("Vectoriser") { _, _ ->
                 h.toast("Vectorisation…")
                 val p = e.project
-                val rect = Renderer().imageRect(bmp, p, RectF())
+                val rect = Renderer().layerImageRect(l, bmp, p, RectF())
                 val col = e.color or (0xFF shl 24)
                 Thread {
                     val pts = runCatching { RegionFill.vectorize(bmp, thr, rect) }.getOrNull()
@@ -760,7 +760,7 @@ class EditorDialogs(private val h: DialogHost) {
         b.addView(button("↺ Rétablir les limites anatomiques par défaut") {
             for (i in l.bones.indices) {
                 val bn = l.bones[i]
-                val (lo, hi) = com.pixelpro.anim.engine.AutoRig.limitsFor(bn.name, bn.angle)
+                val (lo, hi) = com.pixelpro.anim.engine.Anatomy.limitsFor(bn.name, bn.angle)
                 l.bones[i] = bn.copy(minA = lo, maxA = hi)
             }
             h.toast("Limites rétablies (rouvrez pour voir les valeurs)")
@@ -780,16 +780,6 @@ class EditorDialogs(private val h: DialogHost) {
             }
             .setNegativeButton("Annuler") { _, _ -> e.undo() }
             .setCancelable(false).show()
-    }
-
-    fun showRigReport(report: List<String>) {
-        AlertDialog.Builder(a).setTitle("🧍 Rig automatique posé")
-            .setMessage(report.joinToString("\n• ", prefix = "• ") +
-                "\n\nÉtapes suivantes :\n1. Outil Os › mode « Ajuster » : corrigez les articulations mal placées (glissez les ronds).\n" +
-                "2. Mode « Animer » + IK : tirez une main ou un pied, la chaîne suit en respectant les limites.\n" +
-                "3. 🎚 Contrôleurs : fermer les mains, plier coudes et genoux, pencher la tête…\n" +
-                "G / D = gauche / droite du personnage vu de face.")
-            .setPositiveButton("Commencer", null).show()
     }
 
     // ------------------------------------------------------------------ Pinceaux personnalisés
