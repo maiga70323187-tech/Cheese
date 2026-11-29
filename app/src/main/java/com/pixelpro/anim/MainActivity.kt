@@ -13,7 +13,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -22,8 +21,6 @@ import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -37,7 +34,9 @@ import com.pixelpro.anim.export.VideoExporter
 import com.pixelpro.anim.model.LayerType
 import com.pixelpro.anim.model.Project
 import com.pixelpro.anim.model.ProjectIO
+import com.pixelpro.anim.data.ProjectRepository
 import com.pixelpro.anim.ui.CanvasView
+import com.pixelpro.anim.ui.ProjectDialogs
 import com.pixelpro.anim.ui.TimelineView
 import java.io.File
 import java.io.IOException
@@ -86,6 +85,9 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         buildUi()
     }
 
+    @Deprecated("Retour système : enregistre puis revient à l'accueil")
+    override fun onBackPressed() = goHome()
+
     override fun onPause() {
         super.onPause()
         stopPlayback()
@@ -121,37 +123,46 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
 
     // ------------------------------------------------------------------ Stockage
 
-    private fun projectsDir() = File(filesDir, "projects").apply { mkdirs() }
+    private val repo by lazy { ProjectRepository(this) }
+    private lateinit var currentFile: File
 
-    private fun safeName(n: String) =
-        n.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), "_").trim().take(60).ifEmpty { "Sans titre" }
-
-    private fun fileFor(p: Project) = File(projectsDir(), safeName(p.name) + ProjectIO.EXT)
-
+    /** Projet transmis par la page d'accueil, sinon dernier projet ouvert, sinon nouveau projet. */
     private fun loadInitialProject(): Project {
-        val last = prefs.getString("last", null)
-        if (last != null) {
-            val f = File(projectsDir(), last)
-            if (f.exists()) {
-                try {
-                    return ProjectIO.load(f)
-                } catch (e: Exception) {
-                    toast("Projet précédent illisible : ${e.message}")
-                }
+        val candidates = listOfNotNull(
+            intent?.getStringExtra(EXTRA_FILE)?.let { File(it) },
+            prefs.getString("last", null)?.let { File(repo.dir, it) },
+        )
+        for (f in candidates) {
+            if (!f.exists()) continue
+            try {
+                val p = repo.load(f)
+                currentFile = f
+                return p
+            } catch (e: Exception) {
+                toast("Projet illisible : ${e.message}")
             }
         }
-        return Project.createDefault("Mon animation")
+        val p = Project.createDefault("Mon animation")
+        currentFile = repo.uniqueFile(p.name)
+        p.name = currentFile.nameWithoutExtension
+        return p
     }
 
     private fun saveCurrent(silent: Boolean) {
         try {
-            val f = fileFor(editor.project)
-            ProjectIO.save(editor.project, f)
-            prefs.edit().putString("last", f.name).apply()
+            repo.save(editor.project, currentFile)
+            prefs.edit().putString("last", currentFile.name).apply()
             if (!silent) toast("Projet enregistré : ${editor.project.name}")
         } catch (e: Exception) {
             toast("Échec de l'enregistrement : ${e.message}")
         }
+    }
+
+    private fun goHome() {
+        stopPlayback()
+        saveCurrent(silent = true)
+        if (isTaskRoot) startActivity(Intent(this, HomeActivity::class.java))
+        finish()
     }
 
     // ------------------------------------------------------------------ Interface
@@ -497,8 +508,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
     private fun showMenu() {
         stopPlayback()
         val items = arrayOf(
-            "📄  Nouveau projet…",
-            "📂  Ouvrir un projet…",
+            "🏠  Accueil — mes projets",
             "💾  Enregistrer",
             "💾  Enregistrer sous…",
             "⚙️  Paramètres du projet…",
@@ -515,19 +525,18 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
             .setTitle(editor.project.name)
             .setItems(items) { _, w ->
                 when (w) {
-                    0 -> showProjectSettings(isNew = true)
-                    1 -> showOpenDialog()
-                    2 -> saveCurrent(silent = false)
-                    3 -> showSaveAs()
-                    4 -> showProjectSettings(isNew = false)
-                    5 -> pickImage()
-                    6 -> showExportVideo()
-                    7 -> showExportPng()
-                    8 -> exportCurrentFrame()
-                    9 -> showOptions()
-                    10 -> canvasView?.resetView()
-                    11 -> showHelp()
-                    12 -> showAbout()
+                    0 -> goHome()
+                    1 -> saveCurrent(silent = false)
+                    2 -> showSaveAs()
+                    3 -> showProjectSettings()
+                    4 -> pickImage()
+                    5 -> showExportVideo()
+                    6 -> showExportPng()
+                    7 -> exportCurrentFrame()
+                    8 -> showOptions()
+                    9 -> canvasView?.resetView()
+                    10 -> showHelp()
+                    11 -> showAbout()
                 }
             }
             .show()
@@ -548,156 +557,24 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         return ScrollView(this).apply { addView(box) } to box
     }
 
-    private data class Fmt(val label: String, val w: Int, val h: Int)
-
-    private fun showProjectSettings(isNew: Boolean) {
+    private fun showProjectSettings() {
         val p = editor.project
-        val (scroll, box) = dialogBox()
-        var nameEdit: EditText? = null
-        if (isNew) {
-            box.addView(label("Nom du projet"))
-            nameEdit = EditText(this).apply {
-                setSingleLine()
-                setText("Animation " + SimpleDateFormat("dd-MM HH'h'mm", Locale.FRANCE).format(Date()))
-            }
-            box.addView(nameEdit)
-        }
-        val formats = listOf(
-            Fmt("Paysage 16:9 · 1920×1080 (YouTube, TV)", 1920, 1080),
-            Fmt("Vertical 9:16 · 1080×1920 (Reels, TikTok, Statut)", 1080, 1920),
-            Fmt("Carré 1:1 · 1080×1080", 1080, 1080),
-            Fmt("Portrait 4:5 · 1080×1350 (Facebook, Instagram)", 1080, 1350),
-            Fmt("HD 720p · 1280×720 (léger)", 1280, 720),
-        )
-        box.addView(label("Format"))
-        val rgFormat = RadioGroup(this)
-        formats.forEachIndexed { i, f -> rgFormat.addView(RadioButton(this).apply { id = 1000 + i; text = f.label }) }
-        val cur = formats.indexOfFirst { it.w == p.width && it.h == p.height }
-        if (!isNew && cur < 0) rgFormat.addView(RadioButton(this).apply { id = 1999; text = "Actuel · ${p.width}×${p.height}" })
-        rgFormat.check(if (isNew) 1000 else if (cur >= 0) 1000 + cur else 1999)
-        box.addView(rgFormat)
-
-        val fpsList = listOf(8, 12, 24, 25, 30)
-        box.addView(label("Cadence (images par seconde)"))
-        val rgFps = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-        fpsList.forEachIndexed { i, f -> rgFps.addView(RadioButton(this).apply { id = 2000 + i; text = "$f  " }) }
-        val curFps = fpsList.indexOf(if (isNew) 12 else p.fps)
-        rgFps.check(2000 + (if (curFps >= 0) curFps else 1))
-        box.addView(rgFps)
-        box.addView(TextView(this).apply {
-            setTextColor(TEXT_DIM); textSize = 11f
-            text = "12 i/s = animation « en deux » classique, fluide et économe en dessins. 24/25 i/s = cinéma / TV."
-        })
-
-        box.addView(label("Durée (nombre d'images)"))
-        val framesEdit = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText((if (isNew) 24 else p.frameCount).toString())
-        }
-        box.addView(framesEdit)
-
-        val bgs = listOf(
-            "Blanc" to Color.WHITE,
-            "Noir" to Color.BLACK,
-            "Gris clair" to 0xFFE0E0E0.toInt(),
-            "Vert d'incrustation (chroma key)" to 0xFF00B140.toInt(),
-            "Bleu d'incrustation (chroma key)" to 0xFF0047BB.toInt(),
-        )
-        box.addView(label("Couleur de fond"))
-        val rgBg = RadioGroup(this)
-        bgs.forEachIndexed { i, b -> rgBg.addView(RadioButton(this).apply { id = 3000 + i; text = b.first }) }
-        val curBg = bgs.indexOfFirst { it.second == p.background }
-        rgBg.check(3000 + (if (isNew || curBg < 0) 0 else curBg))
-        box.addView(rgBg)
-
-        AlertDialog.Builder(this)
-            .setTitle(if (isNew) "Nouveau projet" else "Paramètres du projet")
-            .setView(scroll)
-            .setPositiveButton(if (isNew) "Créer" else "Appliquer") { _, _ ->
-                val fi = rgFormat.checkedRadioButtonId
-                val (w, h) = if (fi in 1000 until 1000 + formats.size) formats[fi - 1000].let { it.w to it.h } else p.width to p.height
-                val fps = fpsList.getOrElse(rgFps.checkedRadioButtonId - 2000) { 12 }
-                val frames = framesEdit.text.toString().toIntOrNull()?.coerceIn(1, 20000) ?: 24
-                val bg = bgs.getOrElse(rgBg.checkedRadioButtonId - 3000) { bgs[0] }.second
-                if (isNew) {
-                    saveCurrent(silent = true)
-                    val name = safeName(nameEdit?.text?.toString() ?: "Sans titre")
-                    val np = Project.createDefault(name, w, h, fps)
-                    np.frameCount = frames
-                    np.background = bg
-                    if (fileFor(np).exists()) np.name = name + " " + System.currentTimeMillis() % 10000
-                    editor.setProject(np)
-                    saveCurrent(silent = true)
-                    canvasView?.resetView()
-                    toast("Projet « ${np.name} » créé")
-                } else {
-                    editor.checkpoint()
-                    p.width = w
-                    p.height = h
-                    p.fps = fps
-                    val minFrames = p.lastUsedFrame() + 1
-                    p.frameCount = max(frames, minFrames)
-                    p.background = bg
-                    if (frames < minFrames) toast("Durée ajustée à $minFrames images pour conserver vos dessins")
-                    editor.setFrame(editor.frame)
-                    editor.notifyChanged()
-                    canvasView?.resetView()
-                }
-            }
-            .setNegativeButton("Annuler", null)
-            .show()
-    }
-
-    private fun showOpenDialog() {
-        val files = projectsDir().listFiles { f -> f.name.endsWith(ProjectIO.EXT) }
-            ?.sortedByDescending { it.lastModified() } ?: emptyList()
-        if (files.isEmpty()) {
-            toast("Aucun projet enregistré")
-            return
-        }
-        val df = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.FRANCE)
-        val names = files.map { "${it.nameWithoutExtension}  ·  ${df.format(Date(it.lastModified()))}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Ouvrir un projet")
-            .setItems(names) { _, i -> openFile(files[i]) }
-            .setNeutralButton("Supprimer…") { _, _ -> showDeleteDialog(files, names) }
-            .setNegativeButton("Fermer", null)
-            .show()
-    }
-
-    private fun openFile(f: File) {
-        saveCurrent(silent = true)
-        try {
-            val p = ProjectIO.load(f)
-            editor.setProject(p)
-            prefs.edit().putString("last", f.name).apply()
+        ProjectDialogs.show(this, p) { s ->
+            editor.checkpoint()
+            p.width = s.width
+            p.height = s.height
+            p.fps = s.fps
+            val minFrames = p.lastUsedFrame() + 1
+            p.frameCount = max(s.frames, minFrames)
+            p.background = s.background
+            if (s.frames < minFrames) toast("Durée ajustée à $minFrames images pour conserver vos dessins")
+            editor.setFrame(editor.frame)
+            editor.notifyChanged()
             canvasView?.resetView()
-            toast("Projet ouvert : ${p.name}")
-        } catch (e: Exception) {
-            alert("Ouverture impossible", e.message ?: e.toString())
         }
     }
 
-    private fun showDeleteDialog(files: List<File>, names: Array<String>) {
-        AlertDialog.Builder(this)
-            .setTitle("Supprimer un projet")
-            .setItems(names) { _, i ->
-                val f = files[i]
-                if (f == fileFor(editor.project)) {
-                    toast("Impossible de supprimer le projet ouvert")
-                    return@setItems
-                }
-                AlertDialog.Builder(this)
-                    .setTitle("Supprimer « ${f.nameWithoutExtension} » ?")
-                    .setMessage("Cette action est définitive.")
-                    .setPositiveButton("Supprimer") { _, _ -> f.delete(); toast("Projet supprimé") }
-                    .setNegativeButton("Annuler", null)
-                    .show()
-            }
-            .setNegativeButton("Fermer", null)
-            .show()
-    }
-
+    /** Enregistre une copie sous un nouveau nom ; la suite du travail se fait dans la copie. */
     private fun showSaveAs() {
         val e = EditText(this).apply { setSingleLine(); setText(editor.project.name) }
         val (scroll, box) = dialogBox()
@@ -707,7 +584,14 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
             .setTitle("Enregistrer sous")
             .setView(scroll)
             .setPositiveButton("Enregistrer") { _, _ ->
-                editor.project.name = safeName(e.text.toString())
+                val name = e.text.toString().trim()
+                if (name.isEmpty() || name == editor.project.name) {
+                    saveCurrent(silent = false)
+                    return@setPositiveButton
+                }
+                saveCurrent(silent = true)
+                currentFile = repo.uniqueFile(name)
+                editor.project.name = currentFile.nameWithoutExtension
                 saveCurrent(silent = false)
             }
             .setNegativeButton("Annuler", null)
@@ -968,7 +852,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
     // ------------------------------------------------------------------ Export
 
     private fun stamp(name: String) =
-        safeName(name).replace(' ', '_') + "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.FRANCE).format(Date())
+        repo.safeName(name).replace(' ', '_') + "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.FRANCE).format(Date())
 
     private fun dims(p: Project, maxLong: Int, align: Int): Pair<Int, Int> {
         val s = min(1f, maxLong / max(p.width, p.height).toFloat())
@@ -1112,6 +996,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
     }
 
     companion object {
+        const val EXTRA_FILE = "project_file"
         private const val REQ_IMAGE = 41
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT

@@ -65,7 +65,7 @@ app/src/main/java/com/pixelpro/anim/
 ## 4. Vérifications effectuées
 
 - Compilation de l'APK (signature de démonstration vérifiée avec `apksigner`).
-- 10 tests automatisés (Robolectric, rendu graphique natif) :
+- 15 tests automatisés (Robolectric, rendu graphique natif) :
   - format de projet : aller-retour complet ;
   - exposition et maintiens ;
   - interpolation linéaire et accélérée ;

@@ -216,6 +216,31 @@ object MediaSaver {
         return Saved(null, dir.absolutePath)
     }
 
+    /** Copie un fichier dans Téléchargements/PixelProAnim (sauvegarde ou partage d'un projet .ppa). */
+    fun saveDownload(ctx: Context, src: File, displayName: String): Saved {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val cr = ctx.contentResolver
+            val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("Impossible de créer le fichier dans Téléchargements")
+            cr.openOutputStream(uri)?.use { o -> src.inputStream().use { it.copyTo(o) } }
+                ?: throw IOException("Écriture impossible")
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            cr.update(uri, values, null, null)
+            return Saved(uri, "Téléchargements/$FOLDER/$displayName")
+        }
+        val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), FOLDER).apply { mkdirs() }
+        val f = File(dir, displayName)
+        src.copyTo(f, overwrite = true)
+        return Saved(null, f.absolutePath)
+    }
+
     private fun writePng(bmp: Bitmap, o: OutputStream) {
         if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, o)) throw IOException("Compression PNG impossible")
     }
