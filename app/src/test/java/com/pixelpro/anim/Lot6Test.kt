@@ -188,7 +188,7 @@ class Lot6Test {
         val a = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
         repeat(40) { Thread.sleep(50); shadowOf(Looper.getMainLooper()).idle() }
         val root = a.window.decorView
-        assertNotNull(findText(root, "🧍 Mes personnages  (2)"))
+        assertNotNull(findText(root, "🧍 Mes personnages  (5)"))   // 3 stickmen fournis + 2 créés
         val b = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(b))
         save(b, "home_characters.png")

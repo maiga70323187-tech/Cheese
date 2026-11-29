@@ -398,7 +398,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         }
         if (editor.boneAnimate) {
             if (boneIdx < 0) return
-            if (editor.boneIK) {
+            if (editor.boneIK && !l.bones[boneIdx].ikLock) {
                 editor.setBoneAngles(com.pixelpro.anim.engine.IK.solve(l.bones, boneBase, boneIdx, lp[0], lp[1], limits = l.limitsOn))
                 return
             }

@@ -86,6 +86,8 @@ class Stroke(
     val textAnim: Int = 0,
     /** Couche d'art (voir Art) : les zones peintes vont en « Couleur », sous les traits. */
     val art: Int = Art.LINE,
+    /** Pièce rigide liée à un os (index), ou -1 pour une déformation souple selon la distance. */
+    val bone: Int = -1,
 ) {
     val pointCount: Int get() = points.size / 2
 
@@ -99,8 +101,8 @@ class Stroke(
         color: Int = this.color, width: Float = this.width, fillColor: Int? = this.fillColor,
         style: BrushStyle = this.style, text: String? = this.text, font: Int = this.font, angle: Float = this.angle,
         reveal: Float = this.reveal, fillType: FillType = this.fillType, fillColor2: Int? = this.fillColor2,
-        textAnim: Int = this.textAnim, art: Int = this.art,
-    ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2, textAnim, art)
+        textAnim: Int = this.textAnim, art: Int = this.art, bone: Int = this.bone,
+    ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2, textAnim, art, bone)
 
     fun withFill(c: Int?) = copy(fillColor = c)
 
@@ -394,6 +396,8 @@ data class Bone(
     /** Limites anatomiques de rotation par rapport au repos (degrés). */
     val minA: Float = -180f,
     val maxA: Float = 180f,
+    /** Os non entraîné par l'IK (bassin, buste) : la chaîne s'arrête avant lui. */
+    val ikLock: Boolean = false,
 ) {
     val tipX: Float get() = x + length * cos(Math.toRadians(angle.toDouble())).toFloat()
     val tipY: Float get() = y + length * sin(Math.toRadians(angle.toDouble())).toFloat()
@@ -641,6 +645,8 @@ class Project(
     var background: Int = Color.WHITE
     /** Identifiant stable d'un personnage de bibliothèque (null pour un projet ordinaire). */
     var characterId: String? = null
+    /** Notes (origine, licence d'un personnage fourni…). */
+    var notes: String? = null
     val layers = mutableListOf<Layer>()
     val palette = mutableListOf<Int>()
     /** Repères temporels : image → libellé. */
@@ -730,6 +736,7 @@ class Project(
         val p = Project(name, width, height, fps, frameCount)
         p.background = background
         p.characterId = characterId
+        p.notes = notes
         layers.forEach { p.layers.add(it.deepCopy()) }
         p.palette.addAll(palette)
         p.markers = TreeMap(markers)

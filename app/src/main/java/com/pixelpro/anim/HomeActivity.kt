@@ -63,6 +63,12 @@ class HomeActivity : Activity() {
 
     private fun reload() {
         Thread {
+            val prefs = getSharedPreferences("pixelpro_anim", MODE_PRIVATE)
+            if (!prefs.getBoolean("stickpack_v1", false)) {
+                // Premier lancement : installer les 3 personnages fournis (déjà riggés)
+                runCatching { com.pixelpro.anim.engine.StickmanPack.install(this, charRepo) }
+                prefs.edit().putBoolean("stickpack_v1", true).apply()
+            }
             val list = runCatching { repo.list() }.getOrDefault(emptyList())
             val chars = runCatching { charRepo.list() }.getOrDefault(emptyList())
             runOnUiThread {
@@ -299,6 +305,7 @@ class HomeActivity : Activity() {
             "Pantin articulé à redessiner (recommandé) : tête, bouche A–X, torse, bras, mains, jambes, pieds, déjà reliés avec pivots et limites",
             "Vierge : je dessine et je rigge moi-même",
             "À partir d'une image (PNG transparent) : puis j'ajoute les os",
+            "Les 3 stickmen fournis, déjà riggés (Stickman, Stickwoman, Stickman RIG 2)",
         )
         val rg = android.widget.RadioGroup(this)
         bases.forEachIndexed { i, t -> rg.addView(android.widget.RadioButton(this).apply { id = 7000 + i; text = t; textSize = 13f }) }
@@ -308,6 +315,12 @@ class HomeActivity : Activity() {
             .setTitle("Nouveau personnage")
             .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Créer") { _, _ ->
+                if (rg.checkedRadioButtonId == 7003) {
+                    val added = runCatching { com.pixelpro.anim.engine.StickmanPack.install(this, charRepo) }.getOrDefault(0)
+                    toast(if (added > 0) "$added stickman(s) ajouté(s)" else "Les 3 stickmen sont déjà dans « Mes personnages »")
+                    reload()
+                    return@setPositiveButton
+                }
                 val n = name.text.toString().trim().ifEmpty { "Personnage" }
                 val p = when (rg.checkedRadioButtonId - 7000) {
                     0 -> com.pixelpro.anim.engine.Puppet.newCharacterProject(n)
@@ -321,7 +334,7 @@ class HomeActivity : Activity() {
     }
 
     private fun characterOptions(info: ProjectInfo) {
-        val items = arrayOf("✏️  Ouvrir / modifier le rig", "✏️  Renommer", "⧉  Dupliquer (nouveau personnage indépendant)", "📤  Exporter / partager (.ppa)", "🗑  Supprimer")
+        val items = arrayOf("✏️  Ouvrir / modifier le rig", "✏️  Renommer", "⧉  Dupliquer (nouveau personnage indépendant)", "📤  Exporter / partager (.ppa)", "🗑  Supprimer", "ℹ️  Origine et licence")
         AlertDialog.Builder(this).setTitle("🧍 " + info.name)
             .setItems(items) { _, w ->
                 when (w) {
@@ -336,6 +349,7 @@ class HomeActivity : Activity() {
                     }
                     3 -> share(info)
                     4 -> confirmDelete(info, charRepo)
+                    5 -> alert("Origine et licence", runCatching { charRepo.load(info.file).notes }.getOrNull() ?: "Personnage créé dans PixelPro Anim.")
                 }
             }.show()
     }

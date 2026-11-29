@@ -34,6 +34,7 @@ object ProjectIO {
         o.put("frameCount", p.frameCount)
         o.put("background", p.background)
         p.characterId?.let { o.put("characterId", it) }
+        p.notes?.let { o.put("notes", it) }
         o.put("palette", JSONArray().apply { p.palette.forEach { put(it) } })
         if (p.markers.isNotEmpty()) o.put("markers", JSONArray().apply { p.markers.forEach { (f, l) -> put(JSONArray().put(f).put(l)) } })
         if (p.audioTracks.isNotEmpty()) o.put("tracks", JSONArray().apply {
@@ -91,7 +92,7 @@ object ProjectIO {
         }
         lo.put("transforms", ta)
         if (l.bones.isNotEmpty()) {
-            lo.put("bones", JSONArray().apply { l.bones.forEach { put(JSONArray().put(it.parent).put(r(it.x)).put(r(it.y)).put(r(it.length)).put(r(it.angle)).put(it.name).put(r(it.minA)).put(r(it.maxA))) } })
+            lo.put("bones", JSONArray().apply { l.bones.forEach { put(JSONArray().put(it.parent).put(r(it.x)).put(r(it.y)).put(r(it.length)).put(r(it.angle)).put(it.name).put(r(it.minA)).put(r(it.maxA)).put(it.ikLock)) } })
             if (!l.limitsOn) lo.put("limitsOff", true)
             if (l.controllers.isNotEmpty()) lo.put("controllers", JSONArray().apply {
                 l.controllers.forEach { c ->
@@ -149,6 +150,7 @@ object ProjectIO {
         s.fillColor2?.let { o.put("fl2", it) }
         if (s.textAnim != 0) o.put("ta", s.textAnim)
         if (s.art != Art.LINE) o.put("art", s.art)
+        if (s.bone >= 0) o.put("bn", s.bone)
         return o
     }
 
@@ -177,6 +179,7 @@ object ProjectIO {
         )
         p.background = o.optInt("background", -1)
         p.characterId = o.optString("characterId", "").ifEmpty { null }
+        p.notes = o.optString("notes", "").ifEmpty { null }
         o.optJSONArray("palette")?.let { a -> for (i in 0 until a.length()) p.palette.add(a.getInt(i)) }
         o.optJSONArray("markers")?.let { a ->
             for (i in 0 until a.length()) { val m = a.getJSONArray(i); p.markers[m.getInt(0)] = m.getString(1) }
@@ -251,7 +254,7 @@ object ProjectIO {
             for (j in 0 until ba.length()) {
                 val b = ba.getJSONArray(j)
                 l.bones.add(Bone(b.getInt(0), b.getDouble(1).toFloat(), b.getDouble(2).toFloat(), b.getDouble(3).toFloat(), b.getDouble(4).toFloat(),
-                    b.optString(5, ""), b.optDouble(6, -180.0).toFloat(), b.optDouble(7, 180.0).toFloat()))
+                    b.optString(5, ""), b.optDouble(6, -180.0).toFloat(), b.optDouble(7, 180.0).toFloat(), b.optBoolean(8, false)))
             }
         }
         l.limitsOn = !lo.optBoolean("limitsOff", false)
@@ -302,6 +305,7 @@ object ProjectIO {
             if (o.has("fl2")) o.getInt("fl2") else null,
             o.optInt("ta", 0),
             o.optInt("art", if (kind == ShapeKind.REGION) Art.COLOUR else Art.LINE),
+            o.optInt("bn", -1),
         )
     }
 

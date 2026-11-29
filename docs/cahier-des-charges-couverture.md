@@ -1,4 +1,4 @@
-# Couverture du cahier des charges (version 2.3.0)
+# Couverture du cahier des charges (version 2.4.0)
 
 **Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
 **Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
@@ -12,7 +12,7 @@
 ## Synthèse
 
 - **Couvert** : les 10 grandes capacités sauf deux (compositing nodal complet, 3D), sous une forme adaptée au téléphone.
-- **Tests** : 49 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
+- **Tests** : 52 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
 - **À valider sur appareil réel** : l'export MP4, l'intégration du son dans le MP4 et la lecture du son. Ils reposent sur les encodeurs matériels.
 
 ## I. Les dix grandes capacités
@@ -198,6 +198,23 @@
 - **Réutiliser** : dans n'importe quel projet, Menu › « Insérer un personnage ». Le personnage arrive sous un calque racine « 🧍 Nom » qui le déplace et le met à l'échelle en entier, et il est adapté au format du projet.
 - **Mettre à jour** : après une retouche de la fiche, Menu › « Mettre à jour les personnages de ce projet ». Les dessins et le rig sont remplacés et les nouvelles parties ajoutées ; l'animation du projet (clés, poses, bouches) est conservée.
 - **Transférer** : exportez et importez le `.ppa` d'un personnage. Il est rangé automatiquement dans la bibliothèque de personnages.
+
+## Personnages fournis (v2.4) — convertis depuis Blender
+
+Trois personnages déjà riggés sont installés automatiquement dans « Mes personnages » au premier lancement. On peut les réinstaller depuis ＋ Nouveau personnage.
+
+| Personnage | Source | Os | Pièces | Licence |
+|---|---|---|---|---|
+| Stickman | `Stickman Characters with Basic rig and Freestyle.blend` | 17 | 21 (peau, maillot, pantalon, chaussures, cheveux) | **Non indiquée dans le fichier : à vérifier** |
+| Stickwoman | même fichier | 17 | 21 (dont cheveux rouges) | **Non indiquée : à vérifier** |
+| Stickman RIG 2 | Blend Swap #92823 | 17 | 15 | CC0 1.0 mais **marqué « Fan Art » : usage commercial interdit** |
+
+**Rig de chaque personnage** :
+- **Hiérarchie** Racine → torse → cou → tête, épaules → avant-bras → mains, hanches → jambes → pieds : chaque articulation entraîne les suivantes.
+- **IK** : on tire une main ou un pied, la chaîne suit. Elle s'arrête au tronc, comme l'IK à 2 os des jambes dans Blender.
+- **Limites anatomiques** et **contrôleurs** : lever le bras, plier le coude ou le genou, écarter la jambe, pencher la tête, pencher le buste.
+
+Conversion : `tools/blender_to_2d/`.
 
 ## Rig automatique
 

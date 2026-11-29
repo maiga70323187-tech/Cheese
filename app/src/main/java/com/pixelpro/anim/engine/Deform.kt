@@ -62,6 +62,8 @@ class BoneDeformer(private val bones: List<Bone>, angles: FloatArray) {
     }
 
     fun apply(s: Stroke): Stroke {
+        // Pièce rigide : suit exactement son os
+        if (s.bone in matrices.indices) return s.transformed(matrices[s.bone])
         val (kind, pts) = deformable(s)
         val out = FloatArray(pts.size)
         var i = 0
@@ -129,7 +131,7 @@ object IK {
         val a = FloatArray(bones.size) { angles.getOrElse(it) { 0f }.let { v -> if (limits) bones[it].clamp(v) else v } }
         val chain = ArrayList<Int>()
         var b = end
-        while (b >= 0 && chain.size < maxChain) { chain.add(b); b = bones[b].parent }
+        while (b >= 0 && chain.size < maxChain && !bones[b].ikLock) { chain.add(b); b = bones[b].parent }
         repeat(iterations) {
             for (j in chain) {
                 val d = BoneDeformer(bones, a)

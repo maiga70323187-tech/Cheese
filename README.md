@@ -10,11 +10,11 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-2.3.0.apk`](dist/PixelProAnim-2.3.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-2.4.0.apk`](dist/PixelProAnim-2.4.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
 
-## Fonctions (v2.3.0)
+## Fonctions (v2.4.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :
@@ -49,6 +49,11 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
   - **planche de sprites** + JSON ;
   - image unique.
 - **Vue** : zoom, rotation, miroir, grille et zones de sécurité, plein écran, interface portrait et paysage.
+- **Nouveautés 2.4** :
+  - **3 personnages fournis déjà riggés**, convertis depuis les rigs Blender : Stickman, Stickwoman, Stickman RIG 2. Pièces rigides liées aux os, chaque articulation entraîne les suivantes, IK main / pied arrêtée au tronc, limites et contrôleurs ;
+  - genou plié vers l'extérieur en vue de face.
+
+  <img src="docs/captures/stickmen_poses.png" width="640">
 - **Nouveautés 2.3** :
   - **🧍 Mes personnages** : créer (pantin articulé à redessiner, fiche vierge ou image), rigger, enregistrer, puis **insérer dans n'importe quel projet** ; une mise à jour de la fiche se répercute dans les projets sans perdre l'animation ;
   - limites anatomiques par calque (le coude se plie de 0° à 150°, jamais à l'envers) ;
@@ -91,7 +96,7 @@ Prérequis : JDK 17 ou plus, SDK Android (plateforme 34).
 
 ```bash
 ./gradlew assembleRelease        # APK dans app/build/outputs/apk/release/
-./gradlew testReleaseUnitTest    # 49 tests (Robolectric, rendu natif)
+./gradlew testReleaseUnitTest    # 52 tests (Robolectric, rendu natif)
 ```
 
 Le workflow GitHub Actions `.github/workflows/build-apk.yml` recompile l'APK à chaque push. L'APK est téléchargeable dans l'onglet *Actions*, rubrique *Artifacts*.

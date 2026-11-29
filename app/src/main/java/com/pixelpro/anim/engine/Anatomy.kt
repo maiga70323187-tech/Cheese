@@ -37,7 +37,7 @@ object Anatomy {
             name.startsWith("Pouce") -> -45f to 45f
             FINGERS.any { name.startsWith(it) } -> -95f to 10f        // phalanges : flexion vers la paume
             name.startsWith("Cuisse") -> abs2rel(20f, 115f)           // écart de jambe ≈ 70°, pas de croisement excessif
-            name.startsWith("Jambe") -> -5f to 140f                    // flexion du genou
+            name.startsWith("Jambe") -> -140f to 5f                    // flexion du genou vers l'extérieur (vue de face)
             name.startsWith("Pied") -> -35f to 45f
             name.startsWith("Orteils") -> -30f to 45f
             else -> -180f to 180f
@@ -47,4 +47,21 @@ object Anatomy {
         return min(lo, 0f) to max(hi, 0f)
     }
 
+
+    /** Contrôleurs de pose par défaut pour un squelette aux noms anatomiques. */
+    fun defaultControllers(bones: List<com.pixelpro.anim.model.Bone>): List<com.pixelpro.anim.model.PoseController> {
+        val idx = bones.withIndex().associate { it.value.name to it.index }
+        fun flex(b: com.pixelpro.anim.model.Bone, k: Float) = (if (kotlin.math.abs(b.minA) > kotlin.math.abs(b.maxA)) b.minA else b.maxA) * k
+        val out = ArrayList<com.pixelpro.anim.model.PoseController>()
+        for (s in listOf("G", "D")) {
+            idx["Bras $s"]?.let { val b = bones[it]; out.add(com.pixelpro.anim.model.PoseController("Lever le bras $s", mapOf(it to (if (s == "G") b.minA else b.maxA) * 0.7f))) }
+            idx["Avant-bras $s"]?.let { out.add(com.pixelpro.anim.model.PoseController("Plier le coude $s", mapOf(it to flex(bones[it], 0.8f)))) }
+            idx["Jambe $s"]?.let { out.add(com.pixelpro.anim.model.PoseController("Plier le genou $s", mapOf(it to flex(bones[it], 0.6f)))) }
+            idx["Cuisse $s"]?.let { val b = bones[it]; out.add(com.pixelpro.anim.model.PoseController("Écarter la jambe $s", mapOf(it to (if (s == "G") b.minA else b.maxA) * 0.6f))) }
+        }
+        idx["Tête"]?.let { out.add(com.pixelpro.anim.model.PoseController("Pencher la tête", mapOf(it to 25f))) }
+        val torso = listOfNotNull(idx["Torse haut"]?.let { it to 15f }, idx["Torse bas"]?.let { it to 10f })
+        if (torso.isNotEmpty()) out.add(com.pixelpro.anim.model.PoseController("Pencher le buste", torso.toMap()))
+        return out
+    }
 }
