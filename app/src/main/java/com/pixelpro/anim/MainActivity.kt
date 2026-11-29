@@ -250,7 +250,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
 
     /** Options propres à l'outil actif (sélection, styles, remplissage, pivot…). */
     private fun refreshContext() {
-        val key = "${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
+        val key = "${editor.pointEdit}|${editor.boneIK}|${editor.motionPath != null}|${editor.selection.size}|${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
             "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}"
         if (key == contextKey) return
         contextKey = key
@@ -282,6 +282,14 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
                     add("Sans remplissage") { editor.styleSelection(removeFill = true) }
                     add("Épaisseur ${editor.brushSize.roundToInt()}") { editor.styleSelection(width = editor.brushSize) }
                     add("🖌 Style") { dialogs.showBrushStyle() }
+                    if (editor.selection.size == 1) add(if (editor.pointEdit) "✎ Points : oui" else "✎ Points", "Modifier le tracé point par point") {
+                        editor.pointEdit = !editor.pointEdit
+                        editor.notifyChanged()
+                    }
+                    add("〰 Chemin", "Utiliser ce trait comme trajectoire pour un calque") {
+                        if (editor.motionPathFromSelection()) toast("Chemin mémorisé : choisissez le calque à animer, outil Transfo. › « Suivre le chemin »")
+                        else toast("Choisissez un trait (pas un texte ni une zone peinte)")
+                    }
                     add("Désélectionner") { editor.clearSelection(); editor.notifyChanged() }
                 }
                 if (editor.clipboard.isNotEmpty()) add("Coller (${editor.clipboard.size})") { if (!editor.paste()) notEditable() }
@@ -305,10 +313,15 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
                     editor.notifyChanged()
                     toast(if (editor.boneAnimate) "Faites pivoter un os : la clé d'os est posée sur l'image courante" else "Tracez un os ; partez du bout d'un os pour l'enchaîner")
                 }
+                if (editor.boneAnimate) add(if (editor.boneIK) "IK : oui (tirer l'extrémité)" else "IK : non (rotation directe)", "Cinématique inverse") {
+                    editor.boneIK = !editor.boneIK
+                    editor.notifyChanged()
+                }
                 add("◆ Clé d'os") { if (!editor.setBoneKey()) toast("Aucun os sur ce calque") }
                 add("◇ Clé d'os") { if (!editor.deleteBoneKey()) toast("Pas de clé d'os sur cette image") }
                 add("🗑 Tous les os") { if (!editor.clearBones()) toast("Aucun os sur ce calque") }
             }
+            Tool.STAMP -> add(if (editor.clipboard.isEmpty()) "Presse-papiers vide : copiez des traits (Sélection)" else "Touchez pour poser ${editor.clipboard.size} élément(s)") {}
             Tool.TEXT -> add("Touchez la scène pour écrire · ${com.pixelpro.anim.model.Fonts.NAMES[editor.textFont]}") {}
             Tool.TRANSFORM -> {
                 if (editor.layer?.type != LayerType.CAMERA) {
@@ -319,6 +332,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
                     }
                 }
                 add("◆ Éditer la clé…") { dialogs.showKeyEditor() }
+                if (editor.motionPath != null) add("〰 Suivre le chemin…") { dialogs.showFollowPath() }
                 add("🎥 Caméra") { cameraAction() }
             }
             else -> {}
@@ -529,6 +543,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
             editor.onion = !editor.onion
             editor.notifyChanged()
         }.also { add(it) }
+        add(btn("⇄ Feuilleter", 12f, "Feuilletage rapide : dessin précédent → actuel → suivant") { flip() })
         add(btn("🚩 Repère", 12f, "Repère temporel sur cette image") { dialogs.showMarker() })
         add(btn("🔁 Substituer", 12f, "Exposer un autre dessin du calque (bibliothèque de dessins)") { dialogs.showSubstitution() })
         add(btn("👄 Lip-sync", 12f, "Synchronisation labiale : bouches A à X") { dialogs.showLipSync() })
@@ -614,6 +629,20 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         }
     }
 
+    /** Feuilletage (« flipping ») autour de l'image courante, comme on feuillette des feuilles de papier. */
+    private fun flip() {
+        val l = editor.layer ?: return
+        val cur = editor.frame
+        val key = l.keyAt(cur)
+        val prev = key?.let { l.drawings.lowerKey(it) }
+        val next = l.drawings.higherKey(cur)
+        val seq = listOfNotNull(prev, cur, next, cur, prev, cur, next, cur)
+        if (seq.size < 3) { toast("Pas de dessin voisin à feuilleter sur ce calque"); return }
+        stopPlayback()
+        seq.forEachIndexed { i, f -> handler.postDelayed({ editor.setFrame(f) }, i * 180L) }
+        handler.postDelayed({ editor.setFrame(cur) }, seq.size * 180L)
+    }
+
     private fun togglePlay() {
         if (editor.playing) stopPlayback() else startPlayback()
     }
@@ -693,48 +722,33 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
 
     private fun showMenu() {
         stopPlayback()
-        val items = arrayOf(
-            "🏠  Accueil — mes projets",
-            "💾  Enregistrer",
-            "💾  Enregistrer sous…",
-            "⚙️  Paramètres du projet…",
-            "🖼  Importer une image (référence / rotoscopie)…",
-            "🔊  Son : importer / régler (voix, musique)…",
-            "📚  Bibliothèque : éléments et poses…",
-            "🎬  Exporter en vidéo MP4 (avec le son)…",
-            "🎞  Exporter en GIF animé…",
-            "🗂  Exporter en séquence PNG…",
-            "🧩  Exporter une planche de sprites (jeux)…",
-            "📸  Exporter l'image courante (PNG)",
-            "🧅  Options de saisie (pelure, stylet)…",
-            "🧭  Affichage : grille, miroir, rotation…",
-            "🎨  Palette partagée entre projets…",
-            "❓  Aide et gestes",
-            "ℹ️  À propos",
+        val items = listOf<Pair<String, () -> Unit>>(
+            "🏠  Accueil — mes projets" to { goHome() },
+            "💾  Enregistrer" to { saveCurrent(silent = false) },
+            "💾  Enregistrer sous…" to { showSaveAs() },
+            "⚙️  Paramètres du projet…" to { showProjectSettings() },
+            "🖼  Importer une image (référence / rotoscopie)…" to { pickImage() },
+            "🔊  Son : importer / régler (voix, musique)…" to { dialogs.showAudio { pickAudio() } },
+            "📚  Bibliothèque : éléments et poses…" to { dialogs.showLibrary() },
+            "🎬  Exporter en vidéo MP4 (avec le son)…" to { showExportVideo() },
+            "🎞  Exporter en GIF animé…" to { showExportGif() },
+            "🗂  Exporter en séquence PNG…" to { showExportPng() },
+            "🖼  Exporter en séquence JPEG" to { exportPngSequence(transparent = false, jpeg = true) },
+            "🧩  Exporter une planche de sprites (jeux)…" to { exportSpriteSheet() },
+            "📐  Exporter l'image courante en SVG (vectoriel)" to { exportSvg() },
+            "📄  Exporter un storyboard PDF…" to { showExportPdf() },
+            "🎵  Exporter le son en WAV" to { exportWav() },
+            "📸  Exporter l'image courante (PNG)" to { exportCurrentFrame() },
+            "🧅  Options de saisie (pelure, stylet)…" to { showOptions() },
+            "🧭  Affichage : grille, perspective, miroir, table lumineuse…" to { dialogs.showViewOptions { canvasView?.resetView() } },
+            "🎨  Palette partagée entre projets…" to { dialogs.showSharedPalette() },
+            "⌨️  Raccourcis clavier" to { showShortcuts() },
+            "❓  Aide et gestes" to { showHelp() },
+            "ℹ️  À propos" to { showAbout() },
         )
         AlertDialog.Builder(this)
             .setTitle(editor.project.name)
-            .setItems(items) { _, w ->
-                when (w) {
-                    0 -> goHome()
-                    1 -> saveCurrent(silent = false)
-                    2 -> showSaveAs()
-                    3 -> showProjectSettings()
-                    4 -> pickImage()
-                    5 -> dialogs.showAudio { pickAudio() }
-                    6 -> dialogs.showLibrary()
-                    7 -> showExportVideo()
-                    8 -> showExportGif()
-                    9 -> showExportPng()
-                    10 -> exportSpriteSheet()
-                    11 -> exportCurrentFrame()
-                    12 -> showOptions()
-                    13 -> dialogs.showViewOptions { canvasView?.resetView() }
-                    14 -> dialogs.showSharedPalette()
-                    15 -> showHelp()
-                    16 -> showAbout()
-                }
-            }
+            .setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
             .show()
     }
 
@@ -1110,8 +1124,8 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         val p = editor.project
         AlertDialog.Builder(this)
             .setTitle("Exporter en MP4 · ${p.frameCount} images · ${p.fps} i/s")
-            .setItems(arrayOf("720p (rapide, léger pour WhatsApp)", "1080p (haute qualité)")) { _, i ->
-                exportVideo(if (i == 0) 1280 else 1920)
+            .setItems(arrayOf("720p (rapide, léger pour WhatsApp)", "1080p (haute qualité)", "Résolution du projet (${p.width}×${p.height}, jusqu'à 4K selon l'appareil)")) { _, i ->
+                exportVideo(when (i) { 0 -> 1280; 1 -> 1920; else -> max(p.width, p.height) })
             }
             .show()
     }
@@ -1187,7 +1201,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
             .show()
     }
 
-    private fun exportPngSequence(transparent: Boolean) {
+    private fun exportPngSequence(transparent: Boolean, jpeg: Boolean = false) {
         stopPlayback()
         saveCurrent(silent = true)
         val snap = editor.project.deepCopy()
@@ -1200,13 +1214,13 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
                 var saved: MediaSaver.Saved? = null
                 for (f in 0 until snap.frameCount) {
                     bmp = FrameRenderer.render(snap, f, snap.width, snap.height, transparent, r, bmp)
-                    saved = MediaSaver.savePng(this, bmp, folder, String.format(Locale.US, "%s_%04d.png", folder, f + 1))
+                    saved = MediaSaver.savePng(this, bmp, folder, String.format(Locale.US, if (jpeg) "%s_%04d.jpg" else "%s_%04d.png", folder, f + 1), jpeg)
                     runOnUiThread { pr.bar.progress = f + 1; pr.text.text = "Image ${f + 1} / ${snap.frameCount}" }
                 }
                 bmp?.recycle()
                 runOnUiThread {
                     pr.dialog.dismiss()
-                    alert("Séquence exportée ✅", "${snap.frameCount} images PNG dans : ${saved?.location}")
+                    alert("Séquence exportée ✅", "${snap.frameCount} images ${if (jpeg) "JPEG" else "PNG"} dans : ${saved?.location}")
                 }
             } catch (e: Exception) {
                 runOnUiThread { pr.dialog.dismiss(); alert("Échec de l'export", e.message ?: e.toString()) }
@@ -1296,6 +1310,123 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
                 runOnUiThread { pr.dialog.dismiss(); alert("Échec de l'export", e.message ?: e.toString()) }
             }
         }.start()
+    }
+
+    private fun exportSvg() {
+        val snap = editor.project.deepCopy()
+        val frame = editor.frame
+        Thread {
+            try {
+                val f = File(cacheDir, stamp(snap.name) + "_img${frame + 1}.svg")
+                f.writeText(com.pixelpro.anim.export.SvgExporter.export(snap, frame))
+                val saved = MediaSaver.saveDownload(this, f, f.name, "image/svg+xml")
+                f.delete()
+                runOnUiThread { showResult("SVG exporté ✅", "Enregistré dans : ${saved.location}\n(Les particules et effets ne sont pas exportés en vectoriel.)", saved.uri, "image/svg+xml") }
+            } catch (e: Exception) {
+                runOnUiThread { alert("Échec de l'export SVG", e.message ?: e.toString()) }
+            }
+        }.start()
+    }
+
+    private fun showExportPdf() {
+        val keys = com.pixelpro.anim.export.StoryboardPdf.keyFrames(editor.project)
+        AlertDialog.Builder(this)
+            .setTitle("Storyboard PDF (6 images par page)")
+            .setItems(arrayOf("Images clés uniquement (${keys.size})", "Toutes les images (${editor.project.frameCount})", "Une image sur ${editor.project.fps / 2} (rythme)")) { _, i ->
+                val p = editor.project
+                val frames = when (i) {
+                    0 -> keys
+                    1 -> (0 until p.frameCount).toList()
+                    else -> (0 until p.frameCount step max(1, p.fps / 2)).toList()
+                }
+                exportPdf(frames)
+            }.show()
+    }
+
+    private fun exportPdf(frames: List<Int>) {
+        val snap = editor.project.deepCopy()
+        val pr = progressDialog("Storyboard PDF…", 1)
+        Thread {
+            try {
+                val f = File(cacheDir, stamp(snap.name) + "_storyboard.pdf")
+                com.pixelpro.anim.export.StoryboardPdf.export(snap, frames, f)
+                val saved = MediaSaver.saveDownload(this, f, f.name, "application/pdf")
+                f.delete()
+                runOnUiThread { pr.dialog.dismiss(); showResult("Storyboard exporté ✅", "${frames.size} images · ${saved.location}", saved.uri, "application/pdf") }
+            } catch (e: Exception) {
+                runOnUiThread { pr.dialog.dismiss(); alert("Échec du storyboard", e.message ?: e.toString()) }
+            }
+        }.start()
+    }
+
+    private fun exportWav() {
+        val clip = editor.project.audio ?: run { toast("Aucun son dans ce projet"); return }
+        val name = stamp(editor.project.name) + ".wav"
+        Thread {
+            try {
+                val src = File(cacheDir, "wav_src.bin")
+                src.writeBytes(android.util.Base64.decode(clip.data, android.util.Base64.DEFAULT))
+                val out = File(cacheDir, name)
+                AudioTools.exportWav(src, out, clip.volume)
+                val saved = MediaSaver.saveDownload(this, out, name, "audio/wav")
+                src.delete(); out.delete()
+                runOnUiThread { showResult("Son exporté ✅", "Enregistré dans : ${saved.location}", saved.uri, "audio/wav") }
+            } catch (e: Exception) {
+                runOnUiThread { alert("Échec de l'export WAV", e.message ?: e.toString()) }
+            }
+        }.start()
+    }
+
+    private fun showShortcuts() {
+        alert(
+            "Raccourcis clavier (tablette, Chromebook)",
+            """
+            Ctrl+Z annuler · Ctrl+Y / Ctrl+Maj+Z rétablir · Ctrl+S enregistrer
+            Ctrl+C / X / V copier, couper, coller · Ctrl+A tout sélectionner · Suppr effacer la sélection
+            Espace lecture/pause · ← → image précédente/suivante · ↑ ↓ calque au-dessus/au-dessous
+            V sélection · B pinceau · E gomme · L ligne · P polyligne · R rectangle · O ellipse
+            T texte · G remplir · I pipette · Q transformer · J os · S tampon
+            K clé · N nouveau dessin vide · D dupliquer le dessin · F feuilleter · Échap désélectionner
+            """.trimIndent()
+        )
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        val ctrl = event.isCtrlPressed
+        val tool = mapOf(
+            android.view.KeyEvent.KEYCODE_V to Tool.SELECT, android.view.KeyEvent.KEYCODE_B to Tool.BRUSH,
+            android.view.KeyEvent.KEYCODE_E to Tool.ERASER, android.view.KeyEvent.KEYCODE_L to Tool.LINE,
+            android.view.KeyEvent.KEYCODE_P to Tool.POLYLINE, android.view.KeyEvent.KEYCODE_R to Tool.RECT,
+            android.view.KeyEvent.KEYCODE_O to Tool.ELLIPSE, android.view.KeyEvent.KEYCODE_T to Tool.TEXT,
+            android.view.KeyEvent.KEYCODE_G to Tool.FILL, android.view.KeyEvent.KEYCODE_I to Tool.PICKER,
+            android.view.KeyEvent.KEYCODE_Q to Tool.TRANSFORM, android.view.KeyEvent.KEYCODE_J to Tool.BONE,
+            android.view.KeyEvent.KEYCODE_S to Tool.STAMP,
+        )
+        val handled = when {
+            ctrl && keyCode == android.view.KeyEvent.KEYCODE_Z && event.isShiftPressed -> { editor.redo(); true }
+            ctrl && keyCode == android.view.KeyEvent.KEYCODE_Z -> { editor.undo(); true }
+            ctrl && keyCode == android.view.KeyEvent.KEYCODE_Y -> { editor.redo(); true }
+            ctrl && keyCode == android.view.KeyEvent.KEYCODE_S -> { saveCurrent(silent = false); true }
+            ctrl && keyCode == android.view.KeyEvent.KEYCODE_C -> { toast("${editor.copySelection()} élément(s) copié(s)"); refreshUi(); true }
+            ctrl && keyCode == android.view.KeyEvent.KEYCODE_X -> { editor.cutSelection(); true }
+            ctrl && keyCode == android.view.KeyEvent.KEYCODE_V -> { editor.paste(); true }
+            ctrl && keyCode == android.view.KeyEvent.KEYCODE_A -> { editor.selectAll(); true }
+            ctrl -> false
+            keyCode == android.view.KeyEvent.KEYCODE_SPACE -> { togglePlay(); true }
+            keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { editor.setFrame(editor.frame - 1); true }
+            keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { editor.setFrame(editor.frame + 1); true }
+            keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP -> { editor.selectLayer(editor.layerIndex + 1); true }
+            keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { editor.selectLayer(editor.layerIndex - 1); true }
+            keyCode == android.view.KeyEvent.KEYCODE_FORWARD_DEL || keyCode == android.view.KeyEvent.KEYCODE_DEL -> editor.deleteSelection()
+            keyCode == android.view.KeyEvent.KEYCODE_ESCAPE -> { editor.clearSelection(); editor.notifyChanged(); true }
+            keyCode == android.view.KeyEvent.KEYCODE_K -> { editor.setTransformKey(); true }
+            keyCode == android.view.KeyEvent.KEYCODE_N -> { editor.newDrawing(false); true }
+            keyCode == android.view.KeyEvent.KEYCODE_D -> { editor.newDrawing(true); true }
+            keyCode == android.view.KeyEvent.KEYCODE_F -> { flip(); true }
+            tool.containsKey(keyCode) -> { selectTool(tool.getValue(keyCode)); true }
+            else -> false
+        }
+        return handled || super.onKeyDown(keyCode, event)
     }
 
     private fun exportCurrentFrame() {

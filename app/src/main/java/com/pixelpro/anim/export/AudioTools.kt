@@ -103,6 +103,29 @@ object AudioTools {
         return Analysis(peaks.toFloatArray(), total * 1000 / max(1, rate))
     }
 
+    /** Exporte la piste son (volume appliqué) en WAV PCM 16 bits. */
+    fun exportWav(audio: File, out: File, volume: Float) {
+        val pcm = java.io.ByteArrayOutputStream()
+        var rate = 44100
+        var chans = 2
+        decode(audio) { s, sr, ch, _ ->
+            rate = sr; chans = ch
+            val bb = ByteBuffer.allocate(s.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+            for (v in s) bb.putShort((v * volume).toInt().coerceIn(-32768, 32767).toShort())
+            pcm.write(bb.array())
+        }
+        writeWav(out, pcm.toByteArray(), rate, chans)
+    }
+
+    fun writeWav(out: File, data: ByteArray, rate: Int, chans: Int) {
+        val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        h.put("RIFF".toByteArray()); h.putInt(36 + data.size); h.put("WAVE".toByteArray())
+        h.put("fmt ".toByteArray()); h.putInt(16); h.putShort(1); h.putShort(chans.toShort())
+        h.putInt(rate); h.putInt(rate * chans * 2); h.putShort((chans * 2).toShort()); h.putShort(16)
+        h.put("data".toByteArray()); h.putInt(data.size)
+        out.outputStream().use { it.write(h.array()); it.write(data) }
+    }
+
     private class Sample(val data: ByteArray, val ptsUs: Long, val flags: Int)
 
     /**

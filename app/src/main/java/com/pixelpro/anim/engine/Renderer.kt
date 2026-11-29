@@ -1,6 +1,7 @@
 package com.pixelpro.anim.engine
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
@@ -43,7 +44,12 @@ class Renderer {
         var onionPrev: Int = 2,
         var onionNext: Int = 1,
         var drawBackground: Boolean = true,
-    )
+    ) {
+        companion object {
+            /** onionLayer = ALL : table lumineuse (pelure d'oignon sur tous les calques). */
+            const val ALL = -2
+        }
+    }
 
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
@@ -53,6 +59,8 @@ class Renderer {
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val layerPaint = Paint()
     private val srcIn = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) }
+    private val dstOut = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
+    private val tiles = HashMap<String, Bitmap>()
     private val pfx = Paint(Paint.ANTI_ALIAS_FLAG)
     private val m = Matrix()
     private val dst = RectF()
@@ -72,9 +80,10 @@ class Renderer {
         for (i in p.layers.indices) {
             val layer = p.layers[i]
             if (!layer.visible || layer.type == LayerType.CAMERA) continue
-            if (opt.onion && i == opt.onionLayer && layer.type == LayerType.VECTOR) drawOnion(c, p, layer, frame, opt)
+            if (opt.onion && (i == opt.onionLayer || opt.onionLayer == Options.ALL) && layer.type == LayerType.VECTOR) drawOnion(c, p, layer, frame, opt)
             val below = lastDrawn
-            if (layer.clip && below != null) drawClipped(c, p, layer, below, frame)
+            if (layer.clipInvert && below != null) drawInvertClipped(c, p, layer, below, frame)
+            else if (layer.clip && below != null) drawClipped(c, p, layer, below, frame)
             else drawLayer(c, p, layer, frame, 1f)
             lastDrawn = layer
         }
@@ -86,6 +95,16 @@ class Renderer {
         drawLayer(c, p, below, frame, 1f, solidMask = true)
         val sc2 = c.saveLayer(null, srcIn)
         drawLayer(c, p, layer, frame, 1f)
+        c.restoreToCount(sc2)
+        c.restoreToCount(sc)
+    }
+
+    /** Masque inversé : le calque est retiré là où le calque du dessous a du contenu. */
+    private fun drawInvertClipped(c: Canvas, p: Project, layer: Layer, below: Layer, frame: Int) {
+        val sc = c.saveLayer(null, null)
+        drawLayer(c, p, layer, frame, 1f)
+        val sc2 = c.saveLayer(null, dstOut)
+        drawLayer(c, p, below, frame, 1f, solidMask = true)
         c.restoreToCount(sc2)
         c.restoreToCount(sc)
     }
@@ -173,16 +192,56 @@ class Renderer {
                     val ang = layer.boneAnglesAt(frame)
                     if (ang.any { it != 0f }) BoneDeformer(layer.bones, ang) else null
                 } else null
-                for (s in d.strokes) drawStroke(c, def?.apply(s) ?: s, tint, alphaMul)
+                val fx = layer.effects
+                val wave = if (fx.wave > 0f) WaveDeformer(fx.wave, fx.waveLength, fx.waveSpeed, frame / p.fps.toFloat()) else null
+                for (s in d.strokes) {
+                    var st = def?.apply(s) ?: s
+                    if (wave != null) st = wave.apply(st)
+                    drawStroke(c, st, tint, alphaMul)
+                }
                 elapsed = 1e9f
             }
             LayerType.PARTICLES -> layer.particles?.let {
                 pfx.maskFilter = mask
-                Particles.draw(c, p.width, p.height, it, frame, p.fps, pfx, tint, alphaMul)
+                Particles.draw(c, p.width, p.height, it, frame, p.fps, pfx, tint, alphaMul, spriteDrawer(p, it.spriteLayerId, frame, tint))
                 pfx.maskFilter = null
             }
             LayerType.CAMERA -> {}
         }
+    }
+
+    /** Particules personnalisées : le dessin d'un autre calque sert de sprite. */
+    private fun spriteDrawer(p: Project, id: String?, frame: Int, tint: Int?): ((Canvas, Float, Float, Float, Float, Int) -> Unit)? {
+        val src = p.layerById(id)?.takeIf { it.type == LayerType.VECTOR } ?: return null
+        val d = src.drawingAt(frame) ?: return null
+        if (d.strokes.isEmpty()) return null
+        val b = RectF(d.strokes[0].bounds())
+        d.strokes.forEach { b.union(it.bounds()) }
+        val big = max(b.width(), b.height()).coerceAtLeast(1f)
+        return { cv, x, y, size, rot, alpha ->
+            val k = size * 4f / big
+            val sc = cv.saveLayerAlpha(x - size * 4f, y - size * 4f, x + size * 4f, y + size * 4f, alpha)
+            cv.translate(x, y)
+            cv.rotate(rot)
+            cv.scale(k, k)
+            cv.translate(-b.centerX(), -b.centerY())
+            for (s in d.strokes) drawStroke(cv, s, tint, 1f)
+            cv.restoreToCount(sc)
+        }
+    }
+
+    /** Tuile de motif (hachures, quadrillage, points). */
+    private fun tile(type: FillType, fg: Int, bg: Int?): Bitmap = tiles.getOrPut("$type|$fg|$bg") {
+        val t = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        t.eraseColor(bg ?: 0)
+        val c = Canvas(t)
+        val pt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fg; strokeWidth = 2.2f; style = Paint.Style.STROKE }
+        when (type) {
+            FillType.HATCH -> { c.drawLine(-4f, 20f, 20f, -4f, pt); c.drawLine(-4f, 4f, 4f, -4f, pt); c.drawLine(12f, 20f, 20f, 12f, pt) }
+            FillType.CROSS -> { c.drawLine(-4f, 20f, 20f, -4f, pt); c.drawLine(-4f, -4f, 20f, 20f, pt) }
+            else -> { pt.style = Paint.Style.FILL; c.drawCircle(8f, 8f, 3f, pt) }
+        }
+        t
     }
 
     /** Rectangle d'affichage d'une image de référence dans la scène. */
@@ -289,7 +348,11 @@ class Renderer {
             fill.color = fc
             fill.alpha = (Color.alpha(fc) * alphaMul).toInt().coerceIn(0, 255)
             val c2 = s.fillColor2
-            if (s.fillType != FillType.SOLID && c2 != null) {
+            if (s.fillType == FillType.HATCH || s.fillType == FillType.CROSS || s.fillType == FillType.DOTS) {
+                fill.color = Color.BLACK
+                fill.alpha = (255 * alphaMul).toInt().coerceIn(0, 255)
+                fill.shader = BitmapShader(tile(s.fillType, fc, c2), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+            } else if (s.fillType != FillType.SOLID && c2 != null) {
                 val b = s.bounds()
                 fill.color = Color.BLACK
                 fill.alpha = (255 * alphaMul).toInt().coerceIn(0, 255)
@@ -317,12 +380,54 @@ class Renderer {
         c.save()
         if (s.angle != 0f) c.rotate(s.angle, s.points[0], s.points[1])
         var y = s.points[1] - textPaint.ascent()
-        for (ln in shown.split('\n')) {
-            c.drawText(ln, s.points[0], y, textPaint)
-            y += textPaint.fontSpacing
+        if (s.reveal > 0f && s.textAnim != 0) {
+            drawAnimatedText(c, s, full, y)
+        } else {
+            for (ln in shown.split('\n')) {
+                c.drawText(ln, s.points[0], y, textPaint)
+                y += textPaint.fontSpacing
+            }
         }
         c.restore()
         textPaint.maskFilter = null
+    }
+
+    /** Apparition lettre par lettre : fondu, montée, rebond ou zoom (0,35 s par lettre). */
+    private fun drawAnimatedText(c: Canvas, s: Stroke, full: String, y0: Float) {
+        val baseAlpha = textPaint.alpha
+        var y = y0
+        var idx = 0
+        for (ln in full.split('\n')) {
+            var x = s.points[0]
+            for (ch in ln) {
+                val str = ch.toString()
+                val adv = textPaint.measureText(str)
+                val p = ((elapsed - idx / s.reveal) / 0.35f).coerceIn(0f, 1f)
+                if (p > 0f) {
+                    c.save()
+                    val cx = x + adv / 2f
+                    val cy = y - textPaint.textSize * 0.35f
+                    when (s.textAnim) {
+                        1 -> textPaint.alpha = (baseAlpha * p).toInt()
+                        2 -> { textPaint.alpha = (baseAlpha * p).toInt(); c.translate(0f, (1f - p) * textPaint.textSize * 0.8f) }
+                        3 -> {
+                            val k = 1.70158f
+                            val q = p - 1f
+                            val sc = 1f + (k + 1f) * q * q * q + k * q * q
+                            c.scale(sc, sc, cx, y)
+                        }
+                        else -> { textPaint.alpha = (baseAlpha * p).toInt(); c.scale(p, p, cx, cy) }
+                    }
+                    c.drawText(str, x, y, textPaint)
+                    textPaint.alpha = baseAlpha
+                    c.restore()
+                }
+                x += adv
+                idx++
+            }
+            idx++
+            y += textPaint.fontSpacing
+        }
     }
 
     companion object {

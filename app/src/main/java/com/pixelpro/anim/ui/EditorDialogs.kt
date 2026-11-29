@@ -171,6 +171,7 @@ class EditorDialogs(private val h: DialogHost) {
         var font = existing?.font ?: e.textFont
         var size = existing?.width?.roundToInt() ?: e.textSize.roundToInt()
         var reveal = existing?.reveal?.roundToInt() ?: 0
+        var anim = existing?.textAnim ?: 0
         val (scroll, b) = box()
         val field = EditText(a).apply {
             setText(existing?.text ?: "")
@@ -183,6 +184,8 @@ class EditorDialogs(private val h: DialogHost) {
         b.addView(radios(Fonts.NAMES.indices.toList(), font, { Fonts.NAMES[it] }) { font = it })
         b.addView(slider("Taille (px)", 12, 400, size) { size = it })
         b.addView(slider("Apparition lettre par lettre (car./s, 0 = immédiate)", 0, 40, reveal) { reveal = it })
+        b.addView(label("Style d'apparition"))
+        b.addView(radios(com.pixelpro.anim.model.TextAnims.NAMES.indices.toList(), anim, { com.pixelpro.anim.model.TextAnims.NAMES[it] }) { anim = it })
         b.addView(note("Couleur = couleur active. Animez la position, l'opacité ou l'échelle du calque avec des clés ◆ pour un titre animé."))
         val bld = AlertDialog.Builder(a).setTitle(if (existing != null) "Modifier le texte" else "Nouveau texte").setView(scroll)
             .setPositiveButton("OK") { _, _ ->
@@ -194,9 +197,9 @@ class EditorDialogs(private val h: DialogHost) {
                 val dd = e.drawingForEdit() ?: return@setPositiveButton
                 val col = (e.color and 0xFFFFFF) or ((e.opacity * 255).toInt().coerceIn(1, 255) shl 24)
                 if (existing != null && editIndex in dd.strokes.indices) {
-                    dd.strokes[editIndex] = existing.copy(text = txt, font = font, width = size.toFloat(), reveal = reveal.toFloat(), color = col)
+                    dd.strokes[editIndex] = existing.copy(text = txt, font = font, width = size.toFloat(), reveal = reveal.toFloat(), color = col, textAnim = anim)
                 } else {
-                    dd.strokes.add(Stroke(ShapeKind.TEXT, floatArrayOf(lx, ly), null, col, size.toFloat(), text = txt, font = font, reveal = reveal.toFloat()))
+                    dd.strokes.add(Stroke(ShapeKind.TEXT, floatArrayOf(lx, ly), null, col, size.toFloat(), text = txt, font = font, reveal = reveal.toFloat(), textAnim = anim))
                 }
                 e.notifyChanged()
             }
@@ -227,14 +230,21 @@ class EditorDialogs(private val h: DialogHost) {
         b.addView(TextView(a).apply { text = "Tremblement (px)"; setTextColor(TEXT) })
         b.addView(fsh)
         var interp = l.transforms[e.frame]?.interp ?: t.interp
+        val bz = floatArrayOf(t.bx1, t.by1, t.bx2, t.by2)
+        val curve = CurveView(a, bz).apply { visibility = if (interp == Interp.BEZIER) View.VISIBLE else View.GONE }
         b.addView(label("Interpolation vers la clé suivante"))
-        b.addView(radios(Interp.values().toList(), interp, { it.label }) { interp = it })
+        b.addView(radios(Interp.values().toList(), interp, { it.label }) {
+            interp = it
+            curve.visibility = if (it == Interp.BEZIER) View.VISIBLE else View.GONE
+        })
+        b.addView(curve, LinearLayout.LayoutParams(MATCH, px(220)))
         fun f(v: EditText, d: Float) = v.text.toString().replace(',', '.').toFloatOrNull() ?: d
         AlertDialog.Builder(a).setTitle("Clé de transformation").setView(scroll)
             .setPositiveButton("Poser la clé") { _, _ ->
                 e.setTransformValue(Transform(
                     f(fx, t.tx), f(fy, t.ty), f(fr, t.rotation), f(fsx, t.sx * 100) / 100f, f(fsy, t.sy * 100) / 100f,
                     (f(fa, t.alpha * 100) / 100f).coerceIn(0f, 1f), f(fsh, t.shake).coerceAtLeast(0f), interp,
+                    bz[0], bz[1], bz[2], bz[3],
                 ))
                 h.toast("Clé posée sur l'image ${e.frame + 1}")
             }
@@ -269,6 +279,11 @@ class EditorDialogs(private val h: DialogHost) {
             b.addView(label("Composition"))
             b.addView(radios(BlendMode.values().toList(), l.blend, { it.label }) { l.blend = it; e.notifyChanged() })
             b.addView(CheckBox(a).apply {
+                text = "Masque inversé : caché là où le calque du dessous a du contenu"
+                isChecked = l.clipInvert
+                setOnCheckedChangeListener { _, c -> l.clipInvert = c; e.notifyChanged() }
+            })
+            b.addView(CheckBox(a).apply {
                 text = "Masque : visible seulement sur le calque du dessous"
                 isChecked = l.clip
                 setOnCheckedChangeListener { _, c -> l.clip = c; e.notifyChanged() }
@@ -285,6 +300,10 @@ class EditorDialogs(private val h: DialogHost) {
             b.addView(slider("Luminosité", -100, 100, (ef.brightness * 100).roundToInt()) { v -> fx { it.copy(brightness = v / 100f) } })
             b.addView(slider("Contraste", 0, 200, (ef.contrast * 100).roundToInt(), { "$it %" }) { v -> fx { it.copy(contrast = v / 100f) } })
             b.addView(note("Variante jour / nuit : baissez luminosité et saturation, teinte vers le bleu."))
+            b.addView(label("Ondulation (drapeau, eau, herbe)"))
+            b.addView(slider("Amplitude (px)", 0, 100, ef.wave.roundToInt()) { v -> fx { it.copy(wave = v.toFloat()) } })
+            b.addView(slider("Longueur d'onde (px)", 20, 800, ef.waveLength.roundToInt()) { v -> fx { it.copy(waveLength = v.toFloat()) } })
+            b.addView(slider("Vitesse (×0,1 cycle/s)", 0, 50, (ef.waveSpeed * 10).roundToInt()) { v -> fx { it.copy(waveSpeed = v / 10f) } })
         } else {
             b.addView(note("La caméra cadre toute la scène : déplacez-la avec Transfo. (1 doigt), zoomez / pivotez à 2 doigts, posez des clés ◆. Le tremblement se règle dans l'éditeur de clé."))
         }
@@ -325,8 +344,39 @@ class EditorDialogs(private val h: DialogHost) {
             button("Couleur…") { pickColor("Couleur des particules", s.color, true) { c -> set(s.copy(color = c)) } },
             button("Varier le tirage") { set(s.copy(seed = s.seed + 1)) },
         ))
+        val spriteBtn = button("Sprite : " + (e.project.layerById(s.spriteLayerId)?.name ?: "forme du type")) {}
+        spriteBtn.setOnClickListener {
+            val cands = e.project.layers.filter { it.type == LayerType.VECTOR }
+            AlertDialog.Builder(a).setTitle("Dessin utilisé comme particule")
+                .setItems((listOf("Aucun (forme du type)") + cands.map { it.name }).toTypedArray()) { _, w ->
+                    val id = if (w == 0) null else cands[w - 1].id
+                    set(s.copy(spriteLayerId = id))
+                    spriteBtn.text = "Sprite : " + (if (w == 0) "forme du type" else cands[w - 1].name)
+                    if (w > 0) h.toast("Pensez à masquer le calque source (👁) s'il ne doit pas apparaître lui-même")
+                }.show()
+        }
+        b.addView(spriteBtn)
         b.addView(note("La simulation est recalculée à chaque image : le rendu est identique en lecture et à l'export. Déplacez l'émetteur avec Transfo."))
         live("Particules : ${l.name}", scroll)
+    }
+
+    fun showFollowPath() {
+        if (e.motionPath == null) { h.toast("Sélectionnez d'abord un trait (outil Sélection) puis « 〰 Chemin »"); return }
+        val (scroll, b) = box()
+        val from = numberField("${e.frame + 1}", signed = false, decimal = false)
+        val to = numberField("${(e.frame + 2 * e.project.fps).coerceAtMost(e.project.frameCount + 2 * e.project.fps)}", signed = false, decimal = false)
+        b.addView(note("Le pivot du calque « ${e.layer?.name} » suivra le chemin, une clé par image."))
+        b.addView(row(TextView(a).apply { text = "De l'image"; setTextColor(TEXT) }, TextView(a).apply { text = "à l'image"; setTextColor(TEXT) }))
+        b.addView(row(from, to))
+        val orient = CheckBox(a).apply { text = "Orienter le calque selon la direction du chemin"; isChecked = true }
+        b.addView(orient)
+        AlertDialog.Builder(a).setTitle("〰 Animation sur un chemin").setView(scroll)
+            .setPositiveButton("Appliquer") { _, _ ->
+                val f0 = (from.text.toString().toIntOrNull() ?: 1) - 1
+                val f1 = (to.text.toString().toIntOrNull() ?: 1) - 1
+                if (e.followPath(minOf(f0, f1).coerceAtLeast(0), maxOf(f0, f1), orient.isChecked)) h.toast("Trajectoire appliquée") else h.toast("Plage invalide ou calque verrouillé")
+            }
+            .setNegativeButton("Annuler", null).show()
     }
 
     // ------------------------------------------------------------------ Plages d'images
@@ -513,6 +563,13 @@ class EditorDialogs(private val h: DialogHost) {
         val (scroll, b) = box()
         b.addView(CheckBox(a).apply { text = "Grille (tiers, centre, zones de sécurité titres / action)"; isChecked = e.showGrid; setOnCheckedChangeListener { _, c -> e.showGrid = c; e.notifyChanged() } })
         b.addView(CheckBox(a).apply { text = "Affichage miroir (vérifier les proportions)"; isChecked = e.mirrorView; setOnCheckedChangeListener { _, c -> e.mirrorView = c; e.notifyChanged() } })
+        b.addView(CheckBox(a).apply { text = "Table lumineuse : pelure d'oignon sur tous les calques"; isChecked = e.onionAll; setOnCheckedChangeListener { _, c -> e.onionAll = c; e.notifyChanged() } })
+        b.addView(label("Guides de perspective"))
+        b.addView(radios(listOf(0, 1, 2), e.perspective, { listOf("Aucun", "1 point de fuite", "2 points de fuite")[it] }, horizontal = true) { e.perspective = it; e.notifyChanged() })
+        b.addView(slider("Ligne d'horizon", 0, 100, (e.horizon * 100).roundToInt(), { "$it %" }) { e.horizon = it / 100f; e.notifyChanged() })
+        b.addView(slider("Point de fuite 1", -50, 150, (e.vp1 * 100).roundToInt(), { "$it %" }) { e.vp1 = it / 100f; e.notifyChanged() })
+        b.addView(slider("Point de fuite 2", -50, 150, (e.vp2 * 100).roundToInt(), { "$it %" }) { e.vp2 = it / 100f; e.notifyChanged() })
+        b.addView(CheckBox(a).apply { text = "Outil Ligne aimanté vers les points de fuite / horizontales / verticales"; isChecked = e.perspectiveSnap; setOnCheckedChangeListener { _, c -> e.perspectiveSnap = c } })
         b.addView(note("Rotation de la vue : tournez avec deux doigts (alignement automatique à 0°, 90°…)."))
         b.addView(button("Recadrer et remettre la vue droite") { onReset() })
         AlertDialog.Builder(a).setTitle("Affichage").setView(scroll).setPositiveButton("OK", null).show()
@@ -614,6 +671,42 @@ class EditorDialogs(private val h: DialogHost) {
                 }
             }
         }.start()
+    }
+
+    /** Éditeur de courbe d'accélération : deux poignées déplaçables (comme une « Function View » simplifiée). */
+    @android.annotation.SuppressLint("ViewConstructor", "ClickableViewAccessibility")
+    class CurveView(ctx: android.content.Context, private val v: FloatArray) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val grid = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF; style = android.graphics.Paint.Style.STROKE; strokeWidth = d }
+        private val curve = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = ACCENT; style = android.graphics.Paint.Style.STROKE; strokeWidth = 3 * d }
+        private val handle = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF4FC3F7.toInt() }
+        private var drag = -1
+        private val pad get() = 18 * d
+        private fun sx(x: Float) = pad + x * (width - 2 * pad)
+        private fun sy(y: Float) = height - pad - y * (height - 2 * pad) * 0.8f - (height - 2 * pad) * 0.1f
+        override fun onDraw(c: android.graphics.Canvas) {
+            c.drawColor(0xFF1B1C21.toInt())
+            c.drawRect(sx(0f), sy(1f), sx(1f), sy(0f), grid)
+            val path = android.graphics.Path()
+            path.moveTo(sx(0f), sy(0f))
+            for (i in 1..40) { val t = i / 40f; path.lineTo(sx(t), sy(com.pixelpro.anim.model.cubicBezier(v[0], v[1], v[2], v[3], t))) }
+            c.drawPath(path, curve)
+            c.drawLine(sx(0f), sy(0f), sx(v[0]), sy(v[1]), grid)
+            c.drawLine(sx(1f), sy(1f), sx(v[2]), sy(v[3]), grid)
+            c.drawCircle(sx(v[0]), sy(v[1]), 9 * d, handle)
+            c.drawCircle(sx(v[2]), sy(v[3]), 9 * d, handle)
+        }
+        override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
+            parent?.requestDisallowInterceptTouchEvent(true)
+            val x = ((ev.x - pad) / (width - 2 * pad)).coerceIn(0f, 1f)
+            val y = ((height - pad - ev.y - (height - 2 * pad) * 0.1f) / ((height - 2 * pad) * 0.8f)).coerceIn(-0.5f, 1.5f)
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> drag = if (kotlin.math.hypot(ev.x - sx(v[0]), ev.y - sy(v[1])) < kotlin.math.hypot(ev.x - sx(v[2]), ev.y - sy(v[3]))) 0 else 2
+                android.view.MotionEvent.ACTION_MOVE -> if (drag >= 0) { v[drag] = x; v[drag + 1] = y; invalidate() }
+                else -> drag = -1
+            }
+            return true
+        }
     }
 
     companion object {

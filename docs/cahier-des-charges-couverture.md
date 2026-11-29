@@ -1,4 +1,4 @@
-# Couverture du cahier des charges (version 2.0.0)
+# Couverture du cahier des charges (version 2.1.0)
 
 **Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
 **Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
@@ -12,7 +12,7 @@
 ## Synthèse
 
 - **Couvert** : les 10 grandes capacités sauf deux (compositing nodal complet, 3D), sous une forme adaptée au téléphone.
-- **Tests** : 32 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os, le morphing, les particules, le GIF, la bibliothèque et des parcours d'interface simulés au doigt.
+- **Tests** : 40 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
 - **À valider sur appareil réel** : l'export MP4, l'intégration du son dans le MP4 et la lecture du son. Ils reposent sur les encodeurs matériels.
 
 ## I. Les dix grandes capacités
@@ -21,7 +21,7 @@
 |---|---|---|---|
 | 01 | Image par image | ✅ | Dessins, exposition, pelure d'oignon, duplication, intervalles par morphing |
 | 02 | Cut-out | ✅ | Un calque par partie, parenté, pivots, clés interpolées, poses |
-| 03 | Rigging | 🟡 | Hiérarchie FK + os de déformation ; pas d'IK ni de contrôleurs |
+| 03 | Rigging | ✅ | Hiérarchie FK, os de déformation, cinématique inverse (IK) ; pas de contrôleurs |
 | 04 | Dessin et illustration | ✅ | Vectoriel, 4 styles de pinceau, formes, texte, dégradés |
 | 05 | Compositing | 🟡 | Calques, modes de fusion, masques, effets ; pas de vue nodale |
 | 06 | Motion design | ✅ | Texte animé, clés (position, rotation, échelle, opacité), interpolations, particules |
@@ -37,7 +37,8 @@
 - ✅ Bibliothèque de poses, réutilisation entre rigs compatibles (par nom de calque).
 - ✅ Substitution de dessins, verrouillage sélectif.
 - 🟡 Squelettes articulés : os de déformation par calque.
-- ⛔ IK, contraintes, Master / Attribute / Skeleton Controllers.
+- ✅ Cinématique inverse (IK) sur les chaînes d'os : on tire l'extrémité, la chaîne suit.
+- ⛔ Contraintes, Master / Attribute / Skeleton Controllers.
 
 ### 12. Déformation avancée
 - ✅ Déformation par os, chaînes d'os, déformation des articulations (mélange pondéré).
@@ -48,33 +49,37 @@
 - ✅ Rotation, échelle, position, opacité et tremblement animés.
 - ✅ Trajectoire de mouvement affichée.
 - ✅ Cycles et répétition, inversion, changement de vitesse, décalage temporel.
-- 🟡 Courbes de Bézier : 5 profils d'interpolation au lieu d'un éditeur de courbes.
-- ⛔ Animation sur chemin, axe Z.
+- ✅ Courbes de Bézier : éditeur de courbe par clé, avec deux poignées.
+- ✅ Animation suivant un chemin dessiné, avec orientation automatique.
+- ⛔ Axe Z.
 
 ### 14. Animation traditionnelle
 - ✅ Poses principales et intermédiaires, image par image, pelure d'oignon réglable, duplication, expositions.
 - ✅ Intervalles par morphing (traits appariés).
 - ✅ Numérisation et **vectorisation** des dessins papier.
-- 🟡 Feuilletage : défilement dans l'en-tête de la timeline.
+- ✅ Feuilletage (« flipping ») : précédent → actuel → suivant.
+- ✅ Table lumineuse : pelure d'oignon sur tous les calques.
 - ⛔ Shift & Trace.
 
 ### 15. Compositing
 - ✅ Composition des calques, transparence et alpha.
 - ✅ Modes de fusion : produit, écran, incrustation, assombrir, éclaircir, addition.
-- ✅ Masque de découpe par le calque du dessous.
+- ✅ Masque de découpe par le calque du dessous, et masque inversé.
 - ⛔ Vue nodale, Deep Image, Cryptomatte, passes, OpenFX.
 
 ### 16. Effets visuels
 - ✅ Lueur / halo (couleur réglable), ombre portée, flou.
 - ✅ Teinte, saturation, luminosité, contraste ; variantes jour / nuit.
 - ✅ Fondu par opacité animée.
-- ⛔ Profondeur de champ, ondulation.
+- ✅ Ondulation animée (drapeau, eau, herbe).
+- ⛔ Profondeur de champ.
 
 ### 17. Particules
 - ✅ Pluie, neige, étincelles, poussière, bulles, confettis, fumée, flammes.
 - ✅ Débit, vitesse, direction, dispersion, gravité, vent, taille, durée de vie, couleur.
 - ✅ Simulation déterministe : identique en lecture et à l'export.
-- ⛔ Sprites personnalisés, fragmentation d'image.
+- ✅ Sprites personnalisés : le dessin d'un calque sert de particule.
+- ⛔ Fragmentation d'image.
 
 ### 18. Caméra et 3D
 - ✅ Caméra virtuelle : zoom, panoramique, travelling, rotation, tremblement.
@@ -85,22 +90,25 @@
 - ✅ Vectoriel, pinceau, crayon (grain), marqueur, aérographe.
 - ✅ Pression, épaisseur, opacité, lissage, gomme.
 - ✅ Lignes, polylignes, rectangles, ellipses, texte (8 polices).
-- 🟡 Guides : grille, tiers, zones de sécurité.
-- ⛔ Bitmap pur, pinceaux personnalisés, tampons, perspective.
+- ✅ Guides : grille, tiers, zones de sécurité.
+- ✅ Guides de perspective à 1 ou 2 points de fuite, avec ligne aimantée.
+- ✅ Tampon : pose de copies du presse-papiers.
+- ⛔ Bitmap pur, pinceaux personnalisés.
 
 ### 20. Modification des dessins
 - ✅ Sélection (toucher ou lasso) et sélection multiple.
 - ✅ Déplacer, pivoter, redimensionner, retourner H/V.
 - ✅ Copier, couper, coller, dupliquer, ordre d'empilement.
 - ✅ Couleur, épaisseur et style d'une sélection.
-- ⛔ Édition point par point, lignes centrales.
+- ✅ Édition point par point des tracés.
+- ⛔ Lignes centrales.
 
 ### 21. Colorisation
 - ✅ Pot de peinture multi-traits avec **fermeture des trous**, zones avec trous (yeux…).
 - ✅ Modification des zones peintes, séparation trait / remplissage.
 - ✅ Dégradés linéaire et radial.
 - ✅ Palettes par projet et palette partagée entre projets, **remplacement global** d'une couleur, pipette, code hexadécimal.
-- ⛔ Remplissage texturé.
+- ✅ Remplissage à motifs : hachures, quadrillage, points.
 
 ### 22. Calques
 - ✅ Dessin, image, caméra, particules.
@@ -112,17 +120,19 @@
 - ✅ Timeline / feuille d'exposition, images clés, cadence, ajout et suppression.
 - ✅ Prolongement des expositions, décalage, duplication et répétition de séquences.
 - ✅ Repères temporels, marquage des dessins substitués, lecture en boucle, image par image.
-- 🟡 Éditeur de courbes : profils d'interpolation.
+- ✅ Éditeur de courbes simplifié : Bézier par clé.
 
 ### 24. Audio et lip-sync
 - ✅ Import audio, forme d'onde, décalage, volume.
 - ✅ Lip-sync manuel (bouches A–X) et automatique approximatif (par le volume).
 - ✅* Lecture synchronisée, son intégré au MP4.
-- ⛔ Multipiste, détection phonétique, export WAV.
+- ✅* Export WAV.
+- ⛔ Multipiste, détection phonétique.
 
 ### 25. Texte et motion design
 - ✅ Titres, polices, tailles, couleur, rotation.
-- ✅ Apparition lettre par lettre, génériques et logos animés par clés.
+- ✅ Typographie animée : machine à écrire, fondu, montée, rebond, zoom (lettre par lettre).
+- ✅ Génériques et logos animés par clés.
 
 ### 26. IA (Ember)
 - ⛔ Pas sur l'appareil. Option future : un service en ligne facultatif, sous réserve de confidentialité.
@@ -141,9 +151,11 @@
 ### 30. Rendu et export
 - ✅ HD / Full HD, horizontal / vertical / carré.
 - ✅ GIF animé (encodeur intégré, vérifié par décodage).
-- ✅ Séquences PNG avec transparence, planche de sprites + JSON.
-- ✅* MP4 H.264 avec son.
-- ⛔ 4K, ProRes, MOV, EXR, rendu par lots.
+- ✅ Séquences PNG (avec transparence) et JPEG, planche de sprites + JSON.
+- ✅ **SVG** vectoriel de l'image courante.
+- ✅ **Storyboard PDF** (6 images par planche, numéros, temps, repères).
+- ✅* MP4 H.264 avec son, jusqu'à 4K (format 4K UHD, selon l'encodeur de l'appareil).
+- ⛔ ProRes, MOV, EXR, rendu par lots.
 
 ### 31. Collaboration
 - 🟡 Export et import de projets .ppa, bibliothèque locale.
@@ -152,7 +164,8 @@
 ### 32. Interface
 - ✅ Page d'accueil des projets, outils contextuels, annuler / rétablir (40 niveaux), sauvegarde automatique.
 - ✅ Zoom, **rotation** et **miroir** de la vue, grille, plein écran, préférences, portrait et paysage.
-- ⛔ Panneaux personnalisables, raccourcis clavier.
+- ✅ Raccourcis clavier (tablette, Chromebook), listés dans le menu.
+- ⛔ Panneaux personnalisables, raccourcis modifiables.
 
 ## Recette sur appareil réel (à faire avant diffusion)
 

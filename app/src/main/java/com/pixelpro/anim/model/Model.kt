@@ -31,7 +31,15 @@ enum class BrushStyle(val label: String) {
     SMOOTH("Pinceau lisse"), PENCIL("Crayon (grain)"), MARKER("Marqueur"), AIRBRUSH("Aérographe (flou)")
 }
 
-enum class FillType(val label: String) { SOLID("Uni"), LINEAR("Dégradé linéaire"), RADIAL("Dégradé radial") }
+enum class FillType(val label: String) {
+    SOLID("Uni"), LINEAR("Dégradé linéaire"), RADIAL("Dégradé radial"),
+    HATCH("Motif : hachures"), CROSS("Motif : quadrillage"), DOTS("Motif : points")
+}
+
+/** Animations d'apparition du texte (lettre par lettre). */
+object TextAnims {
+    val NAMES = listOf("Machine à écrire", "Fondu", "Montée", "Rebond", "Zoom")
+}
 
 /** Polices proposées pour l'outil Texte. */
 object Fonts {
@@ -73,6 +81,8 @@ class Stroke(
     val reveal: Float = 0f,
     val fillType: FillType = FillType.SOLID,
     val fillColor2: Int? = null,
+    /** TEXT : style d'apparition (voir TextAnims). */
+    val textAnim: Int = 0,
 ) {
     val pointCount: Int get() = points.size / 2
 
@@ -86,7 +96,8 @@ class Stroke(
         color: Int = this.color, width: Float = this.width, fillColor: Int? = this.fillColor,
         style: BrushStyle = this.style, text: String? = this.text, font: Int = this.font, angle: Float = this.angle,
         reveal: Float = this.reveal, fillType: FillType = this.fillType, fillColor2: Int? = this.fillColor2,
-    ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2)
+        textAnim: Int = this.textAnim,
+    ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2, textAnim)
 
     fun withFill(c: Int?) = copy(fillColor = c)
 
@@ -304,15 +315,34 @@ enum class Interp(val label: String) {
     EASE("Lissée (accélère puis ralentit)"),
     EASE_IN("Accélération progressive"),
     EASE_OUT("Décélération progressive"),
-    HOLD("Maintien (saut à la clé suivante)");
+    HOLD("Maintien (saut à la clé suivante)"),
+    BEZIER("Courbe personnalisée (Bézier)");
 
     fun apply(t: Float): Float = when (this) {
-        LINEAR -> t
+        LINEAR, BEZIER -> t
         EASE -> t * t * (3f - 2f * t)
         EASE_IN -> t * t
         EASE_OUT -> 1f - (1f - t) * (1f - t)
         HOLD -> 0f
     }
+}
+
+/** Courbe de Bézier cubique d'accélération (0,0)-(x1,y1)-(x2,y2)-(1,1), comme en CSS. */
+fun cubicBezier(x1: Float, y1: Float, x2: Float, y2: Float, u: Float): Float {
+    if (u <= 0f) return 0f
+    if (u >= 1f) return 1f
+    fun bx(t: Float) = 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t
+    fun by(t: Float) = 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t
+    var lo = 0f
+    var hi = 1f
+    var t = u
+    repeat(30) {
+        val x = bx(t)
+        if (abs(x - u) < 1e-5f) return by(t)
+        if (x < u) lo = t else hi = t
+        t = (lo + hi) / 2f
+    }
+    return by(t)
 }
 
 /** Valeur d'une clé de transformation (équivalent fonctionnel d'un « peg »). */
@@ -326,13 +356,20 @@ data class Transform(
     /** Tremblement (amplitude en pixels de scène). */
     val shake: Float = 0f,
     val interp: Interp = Interp.LINEAR,
+    /** Poignées de la courbe personnalisée (interp = BEZIER). */
+    val bx1: Float = 0.25f,
+    val by1: Float = 0.1f,
+    val bx2: Float = 0.25f,
+    val by2: Float = 1f,
 ) {
+    fun ease(t: Float): Float = if (interp == Interp.BEZIER) cubicBezier(bx1, by1, bx2, by2, t) else interp.apply(t)
+
     companion object {
         val IDENTITY = Transform()
         fun lerp(a: Transform, b: Transform, t: Float) = Transform(
             a.tx + (b.tx - a.tx) * t, a.ty + (b.ty - a.ty) * t, a.rotation + (b.rotation - a.rotation) * t,
             a.sx + (b.sx - a.sx) * t, a.sy + (b.sy - a.sy) * t, a.alpha + (b.alpha - a.alpha) * t,
-            a.shake + (b.shake - a.shake) * t, a.interp,
+            a.shake + (b.shake - a.shake) * t, a.interp, a.bx1, a.by1, a.bx2, a.by2,
         )
     }
 }
@@ -364,9 +401,13 @@ data class LayerEffects(
     val saturation: Float = 1f,
     val brightness: Float = 0f,
     val contrast: Float = 1f,
+    /** Ondulation : amplitude (px), longueur d'onde (px), vitesse (cycles/s). */
+    val wave: Float = 0f,
+    val waveLength: Float = 200f,
+    val waveSpeed: Float = 1f,
 ) {
     val hasColorAdjust get() = hue != 0f || saturation != 1f || brightness != 0f || contrast != 1f
-    val isEmpty get() = blur == 0f && glow == 0f && shadow == 0f && !hasColorAdjust
+    val isEmpty get() = blur == 0f && glow == 0f && shadow == 0f && wave == 0f && !hasColorAdjust
 }
 
 enum class ParticlePreset(val label: String) {
@@ -393,6 +434,8 @@ data class ParticleSettings(
     val life: Float = 2f,
     val color: Int = 0xCCB3E5FC.toInt(),
     val seed: Int = 7,
+    /** Calque dont le dessin sert de particule (sprite personnalisé), ou null. */
+    val spriteLayerId: String? = null,
 ) {
     companion object {
         fun of(p: ParticlePreset): ParticleSettings = when (p) {
@@ -423,6 +466,8 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
     var blend = BlendMode.NORMAL
     /** Masque : ce calque n'apparaît que sur le contenu du calque du dessous. */
     var clip = false
+    /** Masque inversé : le calque est caché là où le calque du dessous a du contenu. */
+    var clipInvert = false
     var effects = LayerEffects()
     var particles: ParticleSettings? = null
 
@@ -474,7 +519,7 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
         val b = transforms.ceilingEntry(frame)
         if (a == null) return b!!.value
         if (b == null || a.key == b.key) return a.value
-        val t = a.value.interp.apply((frame - a.key).toFloat() / (b.key - a.key).toFloat())
+        val t = a.value.ease((frame - a.key).toFloat() / (b.key - a.key).toFloat())
         return Transform.lerp(a.value, b.value, t)
     }
 
@@ -483,7 +528,7 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
         val l = Layer(name, type, if (keepId) id else newId())
         l.visible = visible; l.opacity = opacity; l.locked = locked
         l.parentId = parentId; l.pivotX = pivotX; l.pivotY = pivotY; l.depth = depth
-        l.blend = blend; l.clip = clip; l.effects = effects; l.particles = particles
+        l.blend = blend; l.clip = clip; l.clipInvert = clipInvert; l.effects = effects; l.particles = particles
         val map = IdentityHashMap<Drawing, Drawing>()
         val d = TreeMap<Int, Drawing>()
         for ((k, v) in drawings) d[k] = map.getOrPut(v) { v.copy() }

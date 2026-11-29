@@ -191,19 +191,19 @@ object MediaSaver {
         return Saved(null, f.absolutePath)
     }
 
-    fun savePng(ctx: Context, bmp: Bitmap, subFolder: String, displayName: String): Saved {
+    fun savePng(ctx: Context, bmp: Bitmap, subFolder: String, displayName: String, jpeg: Boolean = false): Saved {
         if (Build.VERSION.SDK_INT >= 29) {
             val rel = Environment.DIRECTORY_PICTURES + "/" + FOLDER + (if (subFolder.isNotEmpty()) "/$subFolder" else "")
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                put(MediaStore.MediaColumns.MIME_TYPE, if (jpeg) "image/jpeg" else "image/png")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val cr = ctx.contentResolver
             val uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: throw IOException("Impossible de créer l'image dans la galerie")
-            cr.openOutputStream(uri)?.use { writePng(bmp, it) } ?: throw IOException("Écriture impossible")
+            cr.openOutputStream(uri)?.use { writePng(bmp, it, jpeg) } ?: throw IOException("Écriture impossible")
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             cr.update(uri, values, null, null)
@@ -211,7 +211,7 @@ object MediaSaver {
         }
         val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_PICTURES), FOLDER + "/" + subFolder).apply { mkdirs() }
         val f = File(dir, displayName)
-        f.outputStream().use { writePng(bmp, it) }
+        f.outputStream().use { writePng(bmp, it, jpeg) }
         MediaScannerConnection.scanFile(ctx, arrayOf(f.absolutePath), null, null)
         return Saved(null, dir.absolutePath)
     }
@@ -242,11 +242,11 @@ object MediaSaver {
     }
 
     /** Copie un fichier dans Téléchargements/PixelProAnim (sauvegarde ou partage d'un projet .ppa). */
-    fun saveDownload(ctx: Context, src: File, displayName: String): Saved {
+    fun saveDownload(ctx: Context, src: File, displayName: String, mime: String = "application/octet-stream"): Saved {
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
@@ -266,7 +266,8 @@ object MediaSaver {
         return Saved(null, f.absolutePath)
     }
 
-    private fun writePng(bmp: Bitmap, o: OutputStream) {
-        if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, o)) throw IOException("Compression PNG impossible")
+    private fun writePng(bmp: Bitmap, o: OutputStream, jpeg: Boolean = false) {
+        val ok = if (jpeg) bmp.compress(Bitmap.CompressFormat.JPEG, 92, o) else bmp.compress(Bitmap.CompressFormat.PNG, 100, o)
+        if (!ok) throw IOException("Compression de l'image impossible")
     }
 }

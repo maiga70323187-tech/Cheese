@@ -70,7 +70,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = ACCENT }
 
     private enum class Mode { NONE, TOOL, VIEW, TRANSFORM2, PAN1, IGNORE }
-    private enum class SelOp { NONE, LASSO, MOVE, ROTATE, SCALE }
+    private enum class SelOp { NONE, LASSO, MOVE, ROTATE, SCALE, POINT }
+    private var pointIdx = -1
 
     private var mode = Mode.NONE
     private var downTime = 0L
@@ -190,6 +191,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             c.restore()
         }
         if (editor.showGrid) drawGrid(c)
+        if (editor.perspective > 0) drawPerspective(c)
         if (editor.tool == Tool.ERASER && cursorX >= 0f) {
             c.drawCircle(cursorX, cursorY, eraserRadiusLocal() * viewM.mapRadius(1f), cursorPaint)
         }
@@ -216,6 +218,57 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         c.drawRect(w * 0.05f, h * 0.05f, w * 0.95f, h * 0.95f, safePaint)
         c.drawRect(w * 0.1f, h * 0.1f, w * 0.9f, h * 0.9f, safePaint)
         c.restore()
+    }
+
+    private fun vanishingPoints(): List<FloatArray> {
+        val p = editor.project
+        val hy = p.height * editor.horizon
+        return if (editor.perspective == 1) listOf(floatArrayOf(p.width * editor.vp1, hy))
+        else listOf(floatArrayOf(p.width * editor.vp1, hy), floatArrayOf(p.width * editor.vp2, hy))
+    }
+
+    /** Guides de perspective : ligne d'horizon et rayons issus des points de fuite. */
+    private fun drawPerspective(c: Canvas) {
+        val p = editor.project
+        c.save()
+        c.concat(viewM)
+        c.clipRect(0f, 0f, p.width.toFloat(), p.height.toFloat())
+        val k = 1f / viewM.mapRadius(1f)
+        gridPaint.strokeWidth = density * k
+        val hy = p.height * editor.horizon
+        c.drawLine(0f, hy, p.width.toFloat(), hy, safePaint.apply { strokeWidth = density * k })
+        val r = (p.width + p.height) * 2f
+        for (vp in vanishingPoints()) {
+            for (a in 0 until 360 step 10) {
+                val rad = Math.toRadians(a.toDouble())
+                c.drawLine(vp[0], vp[1], vp[0] + r * kotlin.math.cos(rad).toFloat(), vp[1] + r * kotlin.math.sin(rad).toFloat(), gridPaint)
+            }
+            c.drawCircle(vp[0], vp[1], 8 * density * k, handlePaint)
+        }
+        c.restore()
+    }
+
+    /**
+     * Accroche une ligne (coordonnées de scène) à la direction la plus proche :
+     * horizontale, verticale ou vers un point de fuite.
+     */
+    fun snapPerspective(x0: Float, y0: Float, x1: Float, y1: Float): FloatArray {
+        val len = hypot(x1 - x0, y1 - y0)
+        if (len < 1f) return floatArrayOf(x1, y1)
+        val a = atan2(y1 - y0, x1 - x0)
+        val dirs = ArrayList<Float>()
+        dirs.add(0f); dirs.add(Math.PI.toFloat() / 2f)
+        for (vp in vanishingPoints()) dirs.add(atan2(vp[1] - y0, vp[0] - x0))
+        var best = a
+        var bd = Float.MAX_VALUE
+        for (d in dirs) for (cand in floatArrayOf(d, d + Math.PI.toFloat())) {
+            var diff = abs(a - cand) % (2 * Math.PI.toFloat())
+            if (diff > Math.PI) diff = 2 * Math.PI.toFloat() - diff
+            if (diff < bd) { bd = diff; best = cand }
+        }
+        // Projection de la longueur sur la direction retenue
+        val proj = len * kotlin.math.cos(bd)
+        return floatArrayOf(x0 + proj * kotlin.math.cos(best), y0 + proj * kotlin.math.sin(best))
     }
 
     /** Matrice espace parent du calque → vue (pivot, déplacement de clés). */
@@ -315,6 +368,10 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         val lp = local(x, y)
         if (editor.boneAnimate) {
             if (boneIdx < 0) return
+            if (editor.boneIK) {
+                editor.setBoneAngles(com.pixelpro.anim.engine.IK.solve(l.bones, boneBase, boneIdx, lp[0], lp[1]))
+                return
+            }
             val a = Math.toDegrees(atan2((lp[1] - boneJY).toDouble(), (lp[0] - boneJX).toDouble())).toFloat()
             val angles = boneBase.copyOf()
             angles[boneIdx] = boneBase[boneIdx] + norm(a - boneA0)
@@ -369,6 +426,16 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             c.drawPath(path, selPaint)
         }
         val q = selectionCorners() ?: return
+        if (editor.pointEdit && editor.selection.size == 1) {
+            val pts = editor.selectedStrokes().firstOrNull()?.let { editor.editablePoints(it) }
+            if (pts != null) {
+                val v = pts.copyOf()
+                localToView().mapPoints(v)
+                val r = 5 * density
+                for (i in 0 until v.size / 2) c.drawRect(v[2 * i] - r, v[2 * i + 1] - r, v[2 * i] + r, v[2 * i + 1] + r, if (i == pointIdx && selOp == SelOp.POINT) cursorPaint else handlePaint)
+                return
+            }
+        }
         val path = Path().apply { moveTo(q[0], q[1]); lineTo(q[2], q[3]); lineTo(q[4], q[5]); lineTo(q[6], q[7]); close() }
         c.drawPath(path, selPaint)
         val r = 7 * density
@@ -392,7 +459,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         cc.concat(viewM)
         cc.clipRect(0f, 0f, p.width.toFloat(), p.height.toFloat())
         opts.onion = editor.onion && !editor.playing
-        opts.onionLayer = editor.layerIndex
+        opts.onionLayer = if (editor.onionAll) Renderer.Options.ALL else editor.layerIndex
         opts.onionPrev = editor.onionPrev
         opts.onionNext = editor.onionNext
         opts.drawBackground = true
@@ -647,7 +714,17 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             }
             Tool.LINE, Tool.RECT, Tool.ELLIPSE -> {
                 val lp = local(x, y)
-                live = Stroke(shapeKind(), floatArrayOf(shapeX0, shapeY0, lp[0], lp[1]), null, strokeColor(), editor.brushSize, style = editor.brushStyle)
+                var ex = lp[0]; var ey = lp[1]
+                if (editor.tool == Tool.LINE && editor.perspective > 0 && editor.perspectiveSnap) {
+                    // Accroche calculée en coordonnées de scène puis ramenée dans le calque
+                    val lm = Matrix(); editor.layer?.let { editor.project.layerMatrix(it, editor.frame, lm) }
+                    val q = floatArrayOf(shapeX0, shapeY0, ex, ey); lm.mapPoints(q)
+                    val sn = snapPerspective(q[0], q[1], q[2], q[3])
+                    val inv = Matrix(); lm.invert(inv)
+                    inv.mapPoints(sn)
+                    ex = sn[0]; ey = sn[1]
+                }
+                live = Stroke(shapeKind(), floatArrayOf(shapeX0, shapeY0, ex, ey), null, strokeColor(), editor.brushSize, style = editor.brushStyle)
             }
             Tool.POLYLINE -> { val lp = local(x, y); updatePolyLive(lp[0], lp[1]) }
             Tool.ERASER -> {
@@ -697,6 +774,10 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             Tool.FILL -> if (!moved) { val lp = local(x, y); fillAt(lp[0], lp[1]) }
             Tool.PICKER -> if (!moved) { val lp = local(x, y); pickAt(lp[0], lp[1]) }
             Tool.TEXT -> if (!moved) { val lp = local(x, y); textAt(lp[0], lp[1]) }
+            Tool.STAMP -> if (!moved) {
+                val lp = local(x, y)
+                if (!editor.stamp(lp[0], lp[1])) host?.toast("Presse-papiers vide : sélectionnez des traits puis « Copier »")
+            }
             Tool.SELECT -> selectUp(x, y)
             Tool.BONE -> boneUp()
             Tool.TRANSFORM -> baseT = null
@@ -773,6 +854,24 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         selOp = SelOp.LASSO
         lasso.clear()
         lasso.add(x); lasso.add(y)
+        if (editor.pointEdit && editor.selection.size == 1) {
+            val st = editor.selectedStrokes().firstOrNull()
+            val pts = st?.let { editor.editablePoints(it) }
+            if (pts != null) {
+                val q = pts.copyOf()
+                localToView().mapPoints(q)
+                var best = Float.MAX_VALUE
+                for (i in 0 until q.size / 2) {
+                    val d = hypot(q[2 * i] - x, q[2 * i + 1] - y)
+                    if (d < best) { best = d; pointIdx = i }
+                }
+                if (best < 24 * density) {
+                    editor.checkpoint()
+                    selOp = SelOp.POINT
+                    return
+                }
+            }
+        }
         val q = selectionCorners() ?: return
         val rh = rotateHandle(q)
         val b = editor.selectionBounds() ?: return
@@ -795,6 +894,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private fun selectMove(x: Float, y: Float) {
         when (selOp) {
             SelOp.LASSO -> { lasso.add(x); lasso.add(y) }
+            SelOp.POINT -> { val lp = local(x, y); editor.movePoint(editor.selection.first(), pointIdx, lp[0], lp[1]) }
             SelOp.MOVE, SelOp.ROTATE, SelOp.SCALE -> {
                 val lp = local(x, y)
                 val m = Matrix()

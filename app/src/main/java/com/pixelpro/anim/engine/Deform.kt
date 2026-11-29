@@ -62,38 +62,87 @@ class BoneDeformer(private val bones: List<Bone>, angles: FloatArray) {
     }
 
     fun apply(s: Stroke): Stroke {
-        val pts = when (s.kind) {
-            ShapeKind.RECT, ShapeKind.ELLIPSE -> densify(s.outline(), 12f)
-            ShapeKind.TEXT -> s.points
-            else -> densify(s.points, 12f)
-        }
+        val (kind, pts) = deformable(s)
         val out = FloatArray(pts.size)
         var i = 0
         while (i + 1 < pts.size) {
             if (pts[i].isNaN()) { out[i] = Float.NaN; out[i + 1] = Float.NaN } else map(pts[i], pts[i + 1], out, i)
             i += 2
         }
-        val kind = if (s.kind == ShapeKind.RECT || s.kind == ShapeKind.ELLIPSE) ShapeKind.POLYLINE else s.kind
         val pr = if (kind == ShapeKind.FREEHAND && pts.size == s.points.size) s.pressures else null
         return s.copy(kind = kind, points = out, pressures = pr)
     }
+}
 
-    /** Ajoute des points intermédiaires pour que les longs segments se plient en douceur. */
-    private fun densify(p: FloatArray, step: Float): FloatArray {
-        if (p.size < 4) return p
-        val out = ArrayList<Float>(p.size * 2)
-        out.add(p[0]); out.add(p[1])
-        var i = 2
-        while (i + 1 < p.size) {
-            val x0 = p[i - 2]; val y0 = p[i - 1]; val x1 = p[i]; val y1 = p[i + 1]
-            if (!x0.isNaN() && !x1.isNaN()) {
-                val n = min(64, (kotlin.math.hypot(x1 - x0, y1 - y0) / step).toInt())
-                for (k in 1 until n) { out.add(x0 + (x1 - x0) * k / n); out.add(y0 + (y1 - y0) * k / n) }
+/** Ajoute des points intermédiaires pour que les longs segments se plient en douceur. */
+fun densify(p: FloatArray, step: Float): FloatArray {
+    if (p.size < 4) return p
+    val out = ArrayList<Float>(p.size * 2)
+    out.add(p[0]); out.add(p[1])
+    var i = 2
+    while (i + 1 < p.size) {
+        val x0 = p[i - 2]; val y0 = p[i - 1]; val x1 = p[i]; val y1 = p[i + 1]
+        if (!x0.isNaN() && !x1.isNaN()) {
+            val n = min(64, (kotlin.math.hypot(x1 - x0, y1 - y0) / step).toInt())
+            for (k in 1 until n) { out.add(x0 + (x1 - x0) * k / n); out.add(y0 + (y1 - y0) * k / n) }
+        }
+        out.add(x1); out.add(y1)
+        i += 2
+    }
+    return out.toFloatArray()
+}
+
+/** Géométrie déformable d'un élément (formes converties en contour). */
+internal fun deformable(s: Stroke): Pair<ShapeKind, FloatArray> = when (s.kind) {
+    ShapeKind.RECT, ShapeKind.ELLIPSE -> ShapeKind.POLYLINE to densify(s.outline(), 12f)
+    ShapeKind.LINE -> ShapeKind.POLYLINE to densify(s.points, 12f)
+    ShapeKind.TEXT -> s.kind to s.points
+    else -> s.kind to densify(s.points, 12f)
+}
+
+/** Ondulation animée (drapeau, eau, herbe) : déplacement sinusoïdal perpendiculaire. */
+class WaveDeformer(private val amp: Float, private val length: Float, private val speed: Float, private val time: Float) {
+    fun apply(s: Stroke): Stroke {
+        if (s.kind == ShapeKind.TEXT) return s
+        val (kind, pts) = deformable(s)
+        val out = pts.copyOf()
+        val k = (2 * Math.PI / length.coerceAtLeast(1f)).toFloat()
+        val ph = (2 * Math.PI * speed * time).toFloat()
+        var i = 0
+        while (i + 1 < out.size) {
+            if (!out[i].isNaN()) {
+                out[i + 1] += amp * kotlin.math.sin(out[i] * k + ph)
+                out[i] += amp * 0.35f * kotlin.math.sin(out[i + 1] * k * 0.7f + ph * 1.3f)
             }
-            out.add(x1); out.add(y1)
             i += 2
         }
-        return out.toFloatArray()
+        return s.copy(kind = kind, points = out, pressures = if (pts.size == s.points.size) s.pressures else null)
+    }
+}
+
+/** Cinématique inverse (CCD) : oriente la chaîne d'os pour amener l'extrémité vers la cible. */
+object IK {
+    fun solve(bones: List<Bone>, angles: FloatArray, end: Int, gx: Float, gy: Float, maxChain: Int = 4, iterations: Int = 20): FloatArray {
+        val a = FloatArray(bones.size) { angles.getOrElse(it) { 0f } }
+        val chain = ArrayList<Int>()
+        var b = end
+        while (b >= 0 && chain.size < maxChain) { chain.add(b); b = bones[b].parent }
+        repeat(iterations) {
+            for (j in chain) {
+                val d = BoneDeformer(bones, a)
+                val tip = d.posed(end)
+                val jt = d.posed(j)
+                val a1 = kotlin.math.atan2(tip[3] - jt[1], tip[2] - jt[0])
+                val a2 = kotlin.math.atan2(gy - jt[1], gx - jt[0])
+                var delta = Math.toDegrees((a2 - a1).toDouble()).toFloat()
+                while (delta > 180f) delta -= 360f
+                while (delta < -180f) delta += 360f
+                a[j] += delta
+            }
+            val t = BoneDeformer(bones, a).posed(end)
+            if (kotlin.math.hypot(t[2] - gx, t[3] - gy) < 0.5f) return a
+        }
+        return a
     }
 }
 

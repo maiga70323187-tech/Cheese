@@ -32,6 +32,7 @@ enum class Tool(val icon: String, val label: String, val hint: String) {
     FILL("🪣", "Remplir", "Peint la zone fermée par un ou plusieurs traits (petits trous fermés automatiquement)"),
     PICKER("💧", "Pipette", "Prélève la couleur d'un trait"),
     TRANSFORM("✥", "Transfo.", "Déplace (1 doigt) ou pivote / agrandit (2 doigts) le calque ou la caméra, avec clé automatique"),
+    STAMP("⎘", "Tampon", "Touchez pour poser une copie du presse-papiers (copiez d'abord des traits avec Sélection)"),
     BONE("🦴", "Os", "Créer : tracez les os (partir du bout d'un os l'enchaîne). Animer : faites pivoter un os, la clé est posée"),
 }
 
@@ -74,6 +75,18 @@ class Editor(initial: Project) {
     var playing = false
     var pivotMode = false
     var boneAnimate = false
+    var boneIK = false
+    var pointEdit = false
+    /** Table lumineuse : pelure d'oignon sur tous les calques. */
+    var onionAll = false
+    /** Guides de perspective : 0 aucun, 1 ou 2 points de fuite ; positions en fraction de la scène. */
+    var perspective = 0
+    var horizon = 0.4f
+    var vp1 = 0.5f
+    var vp2 = 0.9f
+    var perspectiveSnap = true
+    /** Chemin de mouvement (coordonnées de scène), défini depuis un trait sélectionné. */
+    var motionPath: FloatArray? = null
     var showGrid = false
     var mirrorView = false
 
@@ -632,6 +645,91 @@ class Editor(initial: Project) {
         l.boneKeys[frame] = l.boneAnglesAt(frame)
         notifyChanged()
         return true
+    }
+
+    // ---------- Chemins de mouvement, points, tampon ----------
+
+    /** Utilise le premier trait sélectionné comme chemin de mouvement (en coordonnées de scène). */
+    fun motionPathFromSelection(): Boolean {
+        val l = layer ?: return false
+        val st = selectedStrokes().firstOrNull() ?: return false
+        val pts = when (st.kind) {
+            com.pixelpro.anim.model.ShapeKind.RECT, com.pixelpro.anim.model.ShapeKind.ELLIPSE -> st.outline().copyOf()
+            com.pixelpro.anim.model.ShapeKind.TEXT, com.pixelpro.anim.model.ShapeKind.REGION -> return false
+            else -> st.points.copyOf()
+        }
+        if (pts.size < 4) return false
+        project.layerMatrix(l, frame, Matrix()).mapPoints(pts)
+        motionPath = pts
+        return true
+    }
+
+    /** Pose une clé par image pour que le pivot du calque suive le chemin entre `from` et `to`. */
+    fun followPath(from: Int, to: Int, orient: Boolean): Boolean {
+        val l = layer ?: return false
+        val path = motionPath ?: return false
+        if (to <= from || l.locked) return false
+        checkpoint()
+        val n = to - from + 1
+        val pts = com.pixelpro.anim.engine.Morph.resample(path, n)
+        val px = l.pivotX ?: (project.width / 2f)
+        val py = l.pivotY ?: (project.height / 2f)
+        val base = (from..to).map { l.transformAt(it) }
+        for (i in 0 until n) {
+            val x = pts[2 * i]; val y = pts[2 * i + 1]
+            val j0 = maxOf(0, i - 1); val j1 = minOf(n - 1, i + 1)
+            val ang = Math.toDegrees(kotlin.math.atan2((pts[2 * j1 + 1] - pts[2 * j0 + 1]).toDouble(), (pts[2 * j1] - pts[2 * j0]).toDouble())).toFloat()
+            l.transforms[from + i] = base[i].copy(tx = x - px, ty = y - py, rotation = if (orient) ang else base[i].rotation, interp = com.pixelpro.anim.model.Interp.LINEAR)
+        }
+        if (to >= project.frameCount) project.frameCount = to + 1
+        notifyChanged()
+        return true
+    }
+
+    /** Déplace un point d'un trait (édition point par point). Les formes deviennent des polylignes. */
+    fun movePoint(strokeIndex: Int, pointIndex: Int, x: Float, y: Float, notify: Boolean = true) {
+        val d = currentDrawing() ?: return
+        val s = d.strokes.getOrNull(strokeIndex) ?: return
+        val base = editablePoints(s) ?: return
+        if (pointIndex !in 0 until base.size / 2) return
+        val pts = base.copyOf()
+        pts[2 * pointIndex] = x
+        pts[2 * pointIndex + 1] = y
+        val kind = if (s.kind == com.pixelpro.anim.model.ShapeKind.RECT || s.kind == com.pixelpro.anim.model.ShapeKind.ELLIPSE) com.pixelpro.anim.model.ShapeKind.POLYLINE else s.kind
+        // Polyligne fermée : le dernier point suit le premier
+        if (kind == com.pixelpro.anim.model.ShapeKind.POLYLINE && pts.size >= 6 && base[0] == base[base.size - 2] && base[1] == base[base.size - 1]) {
+            if (pointIndex == 0) { pts[pts.size - 2] = x; pts[pts.size - 1] = y }
+            if (pointIndex == pts.size / 2 - 1) { pts[0] = x; pts[1] = y }
+        }
+        d.strokes[strokeIndex] = s.copy(kind = kind, points = pts, pressures = if (pts.size == s.points.size) s.pressures else null)
+        if (notify) notifyChanged()
+    }
+
+    /** Points modifiables d'un élément (null si non éditable). */
+    fun editablePoints(s: Stroke): FloatArray? = when (s.kind) {
+        com.pixelpro.anim.model.ShapeKind.TEXT, com.pixelpro.anim.model.ShapeKind.REGION -> null
+        com.pixelpro.anim.model.ShapeKind.RECT -> s.outline()
+        com.pixelpro.anim.model.ShapeKind.ELLIPSE -> s.outline()
+        else -> if (s.pointCount in 1..600) s.points else null
+    }
+
+    /** Tampon : colle le presse-papiers centré sur (x, y) en coordonnées locales. */
+    fun stamp(x: Float, y: Float): Boolean {
+        if (clipboard.isEmpty()) return false
+        val b = RectF(clipboard[0].bounds())
+        clipboard.forEach { b.union(it.bounds()) }
+        checkpoint()
+        val d = drawingForEdit() ?: return false
+        val m = Matrix().apply { setTranslate(x - b.centerX(), y - b.centerY()) }
+        clipboard.forEach { d.strokes.add(it.transformed(m)) }
+        notifyChanged()
+        return true
+    }
+
+    fun setBoneAngles(angles: FloatArray) {
+        val l = layer ?: return
+        l.boneKeys[frame] = angles
+        notifyChanged()
     }
 
     // ---------- Intervalles automatiques (morphing) ----------

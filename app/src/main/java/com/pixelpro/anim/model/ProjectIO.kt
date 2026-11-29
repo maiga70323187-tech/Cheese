@@ -57,6 +57,7 @@ object ProjectIO {
         if (l.depth != 1f) lo.put("depth", r(l.depth))
         if (l.blend != BlendMode.NORMAL) lo.put("blend", l.blend.name)
         if (l.clip) lo.put("clip", true)
+        if (l.clipInvert) lo.put("clipInv", true)
         if (!l.effects.isEmpty) lo.put("fx", fxToJson(l.effects))
         l.particles?.let { lo.put("particles", particlesToJson(it)) }
         l.imageData?.let { lo.put("image", it) }
@@ -78,6 +79,7 @@ object ProjectIO {
             if (t.alpha != 1f) to.put("a", r(t.alpha))
             if (t.shake != 0f) to.put("sh", r(t.shake))
             if (t.interp != Interp.LINEAR) to.put("i", t.interp.name)
+            if (t.interp == Interp.BEZIER) to.put("b", JSONArray().put(r(t.bx1)).put(r(t.by1)).put(r(t.bx2)).put(r(t.by2)))
             ta.put(to)
         }
         lo.put("transforms", ta)
@@ -91,16 +93,19 @@ object ProjectIO {
     private fun fxToJson(e: LayerEffects) = JSONObject().put("blur", r(e.blur)).put("glow", r(e.glow)).put("glowColor", e.glowColor)
         .put("shadow", r(e.shadow)).put("shadowColor", e.shadowColor).put("hue", r(e.hue))
         .put("sat", r(e.saturation)).put("bri", r(e.brightness)).put("con", r(e.contrast))
+        .put("wave", r(e.wave)).put("waveL", r(e.waveLength)).put("waveS", r(e.waveSpeed))
 
     private fun fxFromJson(o: JSONObject) = LayerEffects(
         o.optDouble("blur", 0.0).toFloat(), o.optDouble("glow", 0.0).toFloat(), o.optInt("glowColor", 0xFFFFE082.toInt()),
         o.optDouble("shadow", 0.0).toFloat(), o.optInt("shadowColor", 0x99000000.toInt()), o.optDouble("hue", 0.0).toFloat(),
         o.optDouble("sat", 1.0).toFloat(), o.optDouble("bri", 0.0).toFloat(), o.optDouble("con", 1.0).toFloat(),
+        o.optDouble("wave", 0.0).toFloat(), o.optDouble("waveL", 200.0).toFloat(), o.optDouble("waveS", 1.0).toFloat(),
     )
 
     private fun particlesToJson(s: ParticleSettings) = JSONObject().put("preset", s.preset.name).put("rate", r(s.rate))
         .put("speed", r(s.speed)).put("angle", r(s.angle)).put("spread", r(s.spread)).put("gravity", r(s.gravity))
         .put("wind", r(s.wind)).put("size", r(s.size)).put("life", r(s.life)).put("color", s.color).put("seed", s.seed)
+        .apply { s.spriteLayerId?.let { put("sprite", it) } }
 
     private fun particlesFromJson(o: JSONObject): ParticleSettings {
         val preset = runCatching { ParticlePreset.valueOf(o.optString("preset")) }.getOrDefault(ParticlePreset.RAIN)
@@ -110,7 +115,7 @@ object ProjectIO {
             o.optDouble("angle", d.angle.toDouble()).toFloat(), o.optDouble("spread", d.spread.toDouble()).toFloat(),
             o.optDouble("gravity", d.gravity.toDouble()).toFloat(), o.optDouble("wind", d.wind.toDouble()).toFloat(),
             o.optDouble("size", d.size.toDouble()).toFloat(), o.optDouble("life", d.life.toDouble()).toFloat(),
-            o.optInt("color", d.color), o.optInt("seed", d.seed),
+            o.optInt("color", d.color), o.optInt("seed", d.seed), o.optString("sprite", "").ifEmpty { null },
         )
     }
 
@@ -129,6 +134,7 @@ object ProjectIO {
         if (s.reveal != 0f) o.put("rv", r(s.reveal))
         if (s.fillType != FillType.SOLID) o.put("ft", s.fillType.name)
         s.fillColor2?.let { o.put("fl2", it) }
+        if (s.textAnim != 0) o.put("ta", s.textAnim)
         return o
     }
 
@@ -186,6 +192,7 @@ object ProjectIO {
         l.depth = lo.optDouble("depth", 1.0).toFloat()
         l.blend = runCatching { BlendMode.valueOf(lo.optString("blend", "NORMAL")) }.getOrDefault(BlendMode.NORMAL)
         l.clip = lo.optBoolean("clip", false)
+        l.clipInvert = lo.optBoolean("clipInv", false)
         lo.optJSONObject("fx")?.let { l.effects = fxFromJson(it) }
         lo.optJSONObject("particles")?.let { l.particles = particlesFromJson(it) }
         if (lo.has("image")) {
@@ -238,6 +245,8 @@ object ProjectIO {
                 t.optDouble("tx", 0.0).toFloat(), t.optDouble("ty", 0.0).toFloat(), t.optDouble("r", 0.0).toFloat(),
                 t.optDouble("sx", 1.0).toFloat(), t.optDouble("sy", 1.0).toFloat(), t.optDouble("a", 1.0).toFloat(),
                 t.optDouble("sh", 0.0).toFloat(), interp,
+                t.optJSONArray("b")?.optDouble(0, 0.25)?.toFloat() ?: 0.25f, t.optJSONArray("b")?.optDouble(1, 0.1)?.toFloat() ?: 0.1f,
+                t.optJSONArray("b")?.optDouble(2, 0.25)?.toFloat() ?: 0.25f, t.optJSONArray("b")?.optDouble(3, 1.0)?.toFloat() ?: 1f,
             )
         }
         return l
@@ -259,6 +268,7 @@ object ProjectIO {
             o.optDouble("rv", 0.0).toFloat(),
             runCatching { FillType.valueOf(o.optString("ft", "SOLID")) }.getOrDefault(FillType.SOLID),
             if (o.has("fl2")) o.getInt("fl2") else null,
+            o.optInt("ta", 0),
         )
     }
 

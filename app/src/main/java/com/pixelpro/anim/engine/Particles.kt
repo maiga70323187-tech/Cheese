@@ -29,7 +29,10 @@ object Particles {
         return (h and 0xFFFFFF) / 16777216f
     }
 
-    fun draw(c: Canvas, w: Int, h: Int, s: ParticleSettings, frame: Int, fps: Int, paint: Paint, tint: Int?, alphaMul: Float) {
+    fun draw(
+        c: Canvas, w: Int, h: Int, s: ParticleSettings, frame: Int, fps: Int, paint: Paint, tint: Int?, alphaMul: Float,
+        sprite: ((Canvas, Float, Float, Float, Float, Int) -> Unit)? = null,
+    ) {
         val t = frame / fps.toFloat()
         val rate = s.rate.coerceAtLeast(0.1f)
         val life = s.life.coerceAtLeast(0.05f)
@@ -67,6 +70,11 @@ object Particles {
             if (a == 0) continue
             paint.color = base
             paint.alpha = a
+            if (sprite != null) {
+                val sx = if (s.preset == ParticlePreset.SNOW || s.preset == ParticlePreset.BUBBLES) x + sin(age * 1.7f + r6 * 6.28f) * size * 4f else x
+                sprite(c, sx, y, size, age * 120f * (r2 - 0.5f) * 2f, a)
+                continue
+            }
             when (s.preset) {
                 ParticlePreset.RAIN, ParticlePreset.SPARKS -> {
                     val v = hypot(vx, vy).coerceAtLeast(1f)

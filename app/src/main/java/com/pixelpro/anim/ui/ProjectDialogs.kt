@@ -41,6 +41,7 @@ object ProjectDialogs {
         Format("Carré 1:1 · 1080×1080", "Carré 1:1", 1080, 1080),
         Format("Portrait 4:5 · 1080×1350 (Facebook, Instagram)", "Post 4:5", 1080, 1350),
         Format("HD 720p · 1280×720 (léger)", "HD 720p", 1280, 720),
+        Format("4K UHD 16:9 · 3840×2160 (export selon l'appareil)", "4K", 3840, 2160),
     )
     val FPS = listOf(8, 12, 24, 25, 30)
     val BACKGROUNDS = listOf(
