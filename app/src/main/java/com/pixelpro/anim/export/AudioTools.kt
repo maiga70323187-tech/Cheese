@@ -128,104 +128,122 @@ object AudioTools {
 
     private class Sample(val data: ByteArray, val ptsUs: Long, val flags: Int)
 
-    /**
-     * Ajoute la piste son à une vidéo muette : décodage → volume, décalage et coupe → AAC → multiplexage.
-     * @param offsetUs décalage du son (positif = le son commence plus tard).
-     */
-    fun muxWithVideo(video: File, audio: File, out: File, offsetUs: Long, durationUs: Long, volume: Float) {
-        // 1. Encodage AAC en mémoire
-        var enc: MediaCodec? = null
-        var encFormat: MediaFormat? = null
-        val samples = ArrayList<Sample>()
-        val info = MediaCodec.BufferInfo()
-        var writtenFrames = 0L
-        var encRate = 44100
-        var encCh = 2
+    /** Son décodé en PCM 16 bits entrelacé. */
+    class Pcm(val data: ShortArray, val rate: Int, val ch: Int) {
+        val frames: Int get() = data.size / max(1, ch)
+    }
 
+    /** Une piste à mixer : son, décalage (µs, positif = commence plus tard), volume. */
+    class TrackIn(val pcm: Pcm, val offsetUs: Long, val volume: Float)
+
+    fun decodePcm(file: File): Pcm {
+        val chunks = ArrayList<ShortArray>()
+        var rate = 44100; var ch = 2
+        decode(file) { s, sr, c, _ -> rate = sr; ch = c; chunks.add(s) }
+        val out = ShortArray(chunks.sumOf { it.size })
+        var o = 0
+        for (c in chunks) { System.arraycopy(c, 0, out, o, c.size); o += c.size }
+        return Pcm(out, rate, ch)
+    }
+
+    /**
+     * Mixe plusieurs pistes en stéréo à `rate` Hz sur `durationUs` : rééchantillonnage linéaire,
+     * décalage et volume par piste, écrêtage doux. Fonction pure (testable sans codec).
+     */
+    fun mix(tracks: List<TrackIn>, durationUs: Long, rate: Int = 44100): ShortArray {
+        val n = (durationUs * rate / 1_000_000L).toInt().coerceAtLeast(0)
+        val acc = FloatArray(n * 2)
+        for (t in tracks) {
+            val src = t.pcm
+            if (src.frames < 2) continue
+            val ratio = src.rate.toDouble() / rate
+            val off = t.offsetUs * rate / 1_000_000L
+            for (f in 0 until n) {
+                val pos = (f - off) * ratio
+                if (pos < 0 || pos >= src.frames - 1) continue
+                val i = pos.toInt()
+                val fr = (pos - i).toFloat()
+                for (c in 0 until 2) {
+                    val sc = min(c, src.ch - 1)
+                    val a = src.data[i * src.ch + sc].toFloat()
+                    val b = src.data[(i + 1) * src.ch + sc].toFloat()
+                    acc[f * 2 + c] += (a + (b - a) * fr) * t.volume
+                }
+            }
+        }
+        return ShortArray(acc.size) { acc[it].roundToIntClamp() }
+    }
+
+    private fun Float.roundToIntClamp(): Short = kotlin.math.round(this).coerceIn(-32768f, 32767f).toInt().toShort()
+
+    /** Exporte le mixage de toutes les pistes en WAV. */
+    fun exportMixWav(tracks: List<TrackIn>, durationUs: Long, out: File) {
+        val pcm = mix(tracks, durationUs)
+        val bb = ByteBuffer.allocate(pcm.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (v in pcm) bb.putShort(v)
+        writeWav(out, bb.array(), 44100, 2)
+    }
+
+    /** Ancienne signature (une piste) conservée pour compatibilité. */
+    fun muxWithVideo(video: File, audio: File, out: File, offsetUs: Long, durationUs: Long, volume: Float) =
+        muxTracks(video, listOf(TrackIn(decodePcm(audio), offsetUs, volume)), out, durationUs)
+
+    /** Mixe les pistes, encode en AAC et les ajoute à la vidéo muette. */
+    fun muxTracks(video: File, tracks: List<TrackIn>, out: File, durationUs: Long) {
+        val rate = 44100
+        val pcm = mix(tracks, durationUs, rate)
+        val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, 2).apply {
+            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+            setInteger(MediaFormat.KEY_BIT_RATE, 160_000)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 32_768)
+        }
+        val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+        enc.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        enc.start()
+        val samples = ArrayList<Sample>()
+        var encFormat: MediaFormat? = null
+        val info = MediaCodec.BufferInfo()
         fun drain(eos: Boolean) {
-            val e = enc ?: return
             var tries = 0
             while (true) {
-                val o = e.dequeueOutputBuffer(info, 10_000)
+                val o = enc.dequeueOutputBuffer(info, 10_000)
                 when {
-                    o == MediaCodec.INFO_TRY_AGAIN_LATER -> { if (!eos || ++tries > 200) return }
-                    o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> encFormat = e.outputFormat
+                    o == MediaCodec.INFO_TRY_AGAIN_LATER -> { if (!eos || ++tries > 300) return }
+                    o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> encFormat = enc.outputFormat
                     o >= 0 -> {
-                        val b = e.getOutputBuffer(o)
+                        val b = enc.getOutputBuffer(o)
                         if (b != null && info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
                             b.position(info.offset); b.limit(info.offset + info.size)
                             val arr = ByteArray(info.size); b.get(arr)
                             samples.add(Sample(arr, info.presentationTimeUs, info.flags))
                         }
-                        e.releaseOutputBuffer(o, false)
+                        enc.releaseOutputBuffer(o, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
                     }
                 }
             }
         }
-
-        fun feed(pcm: ShortArray, eos: Boolean) {
-            val e = enc ?: return
-            var pos = 0
-            do {
-                val i = e.dequeueInputBuffer(10_000)
-                if (i < 0) { drain(false); continue }
-                val buf: ByteBuffer = e.getInputBuffer(i)!!
-                buf.clear()
-                val n = min((pcm.size - pos), buf.capacity() / 2)
-                buf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcm, pos, n)
-                val pts = max(0L, offsetUs) + writtenFrames * 1_000_000L / encRate
-                writtenFrames += n / encCh
-                pos += n
-                val last = eos && pos >= pcm.size
-                e.queueInputBuffer(i, 0, n * 2, pts, if (last) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
-                drain(false)
-            } while (pos < pcm.size)
-        }
-
-        val maxFrames = { sr: Int -> (durationUs - max(0L, offsetUs)).coerceAtLeast(0L) * sr / 1_000_000L }
         try {
-            decode(audio) { s, sr, ch, ptsUs ->
-                if (enc == null) {
-                    encRate = sr
-                    encCh = min(2, ch)
-                    val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sr, encCh).apply {
-                        setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                        setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
-                        setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 32_768)
-                    }
-                    enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).also {
-                        it.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                        it.start()
-                    }
-                }
-                // Coupe du début si décalage négatif, et fin à la durée de la vidéo
-                val startSkipFrames = if (offsetUs < 0) (-offsetUs) * sr / 1_000_000L else 0L
-                val firstFrame = ptsUs * sr / 1_000_000L
-                val frames = s.size / ch
-                val outList = ArrayList<Short>()
-                for (k in 0 until frames) {
-                    val absFrame = firstFrame + k
-                    if (absFrame < startSkipFrames) continue
-                    if (writtenFrames + outList.size / encCh >= maxFrames(sr)) break
-                    for (c in 0 until encCh) {
-                        val v = (s[k * ch + c] * volume).toInt().coerceIn(-32768, 32767)
-                        outList.add(v.toShort())
-                    }
-                }
-                if (outList.isNotEmpty()) feed(outList.toShortArray(), false)
+            var pos = 0
+            while (pos < pcm.size) {
+                val i = enc.dequeueInputBuffer(10_000)
+                if (i < 0) { drain(false); continue }
+                val buf = enc.getInputBuffer(i)!!
+                buf.clear()
+                val n = min(pcm.size - pos, buf.capacity() / 2) and 1.inv()
+                buf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcm, pos, n)
+                enc.queueInputBuffer(i, 0, n * 2, (pos / 2).toLong() * 1_000_000L / rate, 0)
+                pos += n
+                drain(false)
             }
-            enc?.let {
-                val i = it.dequeueInputBuffer(50_000)
-                if (i >= 0) it.queueInputBuffer(i, 0, 0, max(0L, offsetUs) + writtenFrames * 1_000_000L / encRate, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                drain(true)
-            }
+            val i = enc.dequeueInputBuffer(50_000)
+            if (i >= 0) enc.queueInputBuffer(i, 0, 0, (pcm.size / 2).toLong() * 1_000_000L / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            drain(true)
         } finally {
-            enc?.let { runCatching { it.stop() }; it.release() }
+            runCatching { enc.stop() }
+            enc.release()
         }
         val af = encFormat ?: throw IOException("Encodage audio impossible sur cet appareil")
-
-        // 2. Multiplexage vidéo + audio
         val vex = MediaExtractor()
         vex.setDataSource(video.absolutePath)
         val vt = (0 until vex.trackCount).first { vex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
@@ -244,10 +262,9 @@ object AudioTools {
                 muxer.writeSampleData(vTrack, buf, bi)
                 vex.advance()
             }
-            for (s in samples) {
-                val bb = ByteBuffer.wrap(s.data)
-                bi.set(0, s.data.size, s.ptsUs, s.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv())
-                muxer.writeSampleData(aTrack, bb, bi)
+            for (sm in samples) {
+                bi.set(0, sm.data.size, sm.ptsUs, sm.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv())
+                muxer.writeSampleData(aTrack, ByteBuffer.wrap(sm.data), bi)
             }
             muxer.stop()
         } finally {

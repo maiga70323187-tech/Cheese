@@ -28,7 +28,8 @@ enum class ShapeKind { FREEHAND, LINE, RECT, ELLIPSE, POLYLINE, TEXT, REGION }
 
 /** Rendu du trait (pinceaux « texturés »). */
 enum class BrushStyle(val label: String) {
-    SMOOTH("Pinceau lisse"), PENCIL("Crayon (grain)"), MARKER("Marqueur"), AIRBRUSH("Aérographe (flou)")
+    SMOOTH("Pinceau lisse"), PENCIL("Crayon (grain)"), MARKER("Marqueur"), AIRBRUSH("Aérographe (flou)"),
+    CALLIGRAPHY("Calligraphie (plume biseautée)")
 }
 
 enum class FillType(val label: String) {
@@ -83,6 +84,8 @@ class Stroke(
     val fillColor2: Int? = null,
     /** TEXT : style d'apparition (voir TextAnims). */
     val textAnim: Int = 0,
+    /** Couche d'art (voir Art) : les zones peintes vont en « Couleur », sous les traits. */
+    val art: Int = Art.LINE,
 ) {
     val pointCount: Int get() = points.size / 2
 
@@ -96,8 +99,8 @@ class Stroke(
         color: Int = this.color, width: Float = this.width, fillColor: Int? = this.fillColor,
         style: BrushStyle = this.style, text: String? = this.text, font: Int = this.font, angle: Float = this.angle,
         reveal: Float = this.reveal, fillType: FillType = this.fillType, fillColor2: Int? = this.fillColor2,
-        textAnim: Int = this.textAnim,
-    ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2, textAnim)
+        textAnim: Int = this.textAnim, art: Int = this.art,
+    ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2, textAnim, art)
 
     fun withFill(c: Int?) = copy(fillColor = c)
 
@@ -380,9 +383,33 @@ enum class LayerType { VECTOR, IMAGE, CAMERA, PARTICLES }
  * Os de déformation (coordonnées locales du calque, pose de repos).
  * parent = index de l'os parent dans la liste (-1 = racine). angle en degrés.
  */
-data class Bone(val parent: Int, val x: Float, val y: Float, val length: Float, val angle: Float) {
+data class Bone(
+    val parent: Int,
+    val x: Float,
+    val y: Float,
+    val length: Float,
+    val angle: Float,
+    /** Nom anatomique (ex. « Coude G »). */
+    val name: String = "",
+    /** Limites anatomiques de rotation par rapport au repos (degrés). */
+    val minA: Float = -180f,
+    val maxA: Float = 180f,
+) {
     val tipX: Float get() = x + length * cos(Math.toRadians(angle.toDouble())).toFloat()
     val tipY: Float get() = y + length * sin(Math.toRadians(angle.toDouble())).toFloat()
+    fun clamp(a: Float): Float = a.coerceIn(minA, maxA)
+}
+
+/** Contrôleur de pose : un curseur 0..1 qui pilote plusieurs os (ex. « Fermer la main G »). */
+data class PoseController(val name: String, val targets: Map<Int, Float>)
+
+/** Couches d'un dessin (ordre d'affichage), comme Underlay / Colour / Line / Overlay. */
+object Art {
+    const val UNDER = 0
+    const val COLOUR = 1
+    const val LINE = 2
+    const val OVER = 3
+    val NAMES = listOf("Dessous", "Couleur", "Trait", "Dessus")
 }
 
 enum class BlendMode(val label: String) {
@@ -480,6 +507,13 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
 
     /** Squelette de déformation et clés d'angles (une valeur par os, en degrés, relative au repos). */
     var bones: MutableList<Bone> = mutableListOf()
+    /** Limites anatomiques appliquées lors de la manipulation des os. */
+    var limitsOn = true
+    var controllers: MutableList<PoseController> = mutableListOf()
+
+    /** Ramène des angles dans les limites anatomiques des os. */
+    fun clampAngles(a: FloatArray): FloatArray =
+        if (!limitsOn) a else FloatArray(a.size) { i -> bones.getOrNull(i)?.clamp(a[i]) ?: a[i] }
     var boneKeys = TreeMap<Int, FloatArray>()
 
     fun boneAnglesAt(frame: Int): FloatArray {
@@ -537,6 +571,8 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
         l.image = image
         l.imageData = imageData
         l.bones = bones.toMutableList()
+        l.limitsOn = limitsOn
+        l.controllers = controllers.toMutableList()
         l.boneKeys = TreeMap<Int, FloatArray>().apply { boneKeys.forEach { (k, v) -> put(k, v.copyOf()) } }
         return l
     }
@@ -558,6 +594,8 @@ class AudioClip(
     var offsetFrame: Int = 0,
     var volume: Float = 1f,
 ) {
+    fun copy() = AudioClip(name, mime, data, durationMs, peaks, offsetFrame, volume)
+
     /** Niveau moyen sur la durée d'une image du projet. */
     fun levelAtFrame(frame: Int, fps: Int): Float {
         val t0 = (frame - offsetFrame) * 1000f / fps
@@ -584,7 +622,14 @@ class Project(
     val palette = mutableListOf<Int>()
     /** Repères temporels : image → libellé. */
     var markers = TreeMap<Int, String>()
-    var audio: AudioClip? = null
+    /** Pistes son (voix, musique, bruitages), mixées à l'export. La première sert au lip-sync. */
+    val audioTracks = mutableListOf<AudioClip>()
+    var audio: AudioClip?
+        get() = audioTracks.firstOrNull()
+        set(v) {
+            if (v == null) { if (audioTracks.isNotEmpty()) audioTracks.removeAt(0) }
+            else if (audioTracks.isEmpty()) audioTracks.add(v) else audioTracks[0] = v
+        }
 
     fun layerById(id: String?): Layer? = if (id == null) null else layers.firstOrNull { it.id == id }
     val camera: Layer? get() = layers.firstOrNull { it.type == LayerType.CAMERA }
@@ -664,7 +709,7 @@ class Project(
         layers.forEach { p.layers.add(it.deepCopy()) }
         p.palette.addAll(palette)
         p.markers = TreeMap(markers)
-        p.audio = audio
+        audioTracks.forEach { p.audioTracks.add(it.copy()) }
         return p
     }
 

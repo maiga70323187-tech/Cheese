@@ -250,7 +250,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
 
     /** Options propres à l'outil actif (sélection, styles, remplissage, pivot…). */
     private fun refreshContext() {
-        val key = "${editor.pointEdit}|${editor.boneIK}|${editor.motionPath != null}|${editor.selection.size}|${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
+        val key = "${editor.boneAdjust}|${editor.currentArt}|${editor.layer?.bones?.size}|${editor.pointEdit}|${editor.boneIK}|${editor.motionPath != null}|${editor.selection.size}|${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
             "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}"
         if (key == contextKey) return
         contextKey = key
@@ -295,7 +295,12 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
                 if (editor.clipboard.isNotEmpty()) add("Coller (${editor.clipboard.size})") { if (!editor.paste()) notEditable() }
             }
             Tool.BRUSH, Tool.LINE, Tool.RECT, Tool.ELLIPSE, Tool.POLYLINE -> {
-                add("🖌 ${editor.brushStyle.label}", "Style du trait") { dialogs.showBrushStyle() }
+                add("🖌 ${editor.brushStyle.label}", "Style du trait et pinceaux enregistrés") { dialogs.showBrushStyle() }
+                add("Couche : ${com.pixelpro.anim.model.Art.NAMES[editor.currentArt]}", "Trait / Couleur (sous les traits) / Dessus / Dessous") {
+                    editor.currentArt = (editor.currentArt + 1) % 4
+                    editor.notifyChanged()
+                    toast("Nouveaux traits sur la couche « ${com.pixelpro.anim.model.Art.NAMES[editor.currentArt]} »")
+                }
                 if (editor.tool == Tool.POLYLINE) {
                     add("✓ Terminer") { if (canvasView?.finishPolyline() != true) toast("Posez au moins deux points") }
                 }
@@ -308,10 +313,18 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
                 add("Fermer les trous : ${editor.fillGap.roundToInt()} px") { dialogs.showFillOptions() }
             }
             Tool.BONE -> {
-                add(if (editor.boneAnimate) "Mode : 🎬 Animer" else "Mode : ＋ Créer", "Créer des os ou les animer") {
-                    editor.boneAnimate = !editor.boneAnimate
+                val modeName = when { editor.boneAdjust -> "Mode : ✋ Ajuster"; editor.boneAnimate -> "Mode : 🎬 Animer"; else -> "Mode : ＋ Créer" }
+                add(modeName, "Créer → Animer → Ajuster les articulations") {
+                    when {
+                        editor.boneAdjust -> { editor.boneAdjust = false; editor.boneAnimate = false; toast("Créer : tracez un os ; partez du bout d'un os pour l'enchaîner") }
+                        editor.boneAnimate -> { editor.boneAnimate = false; editor.boneAdjust = true; toast("Ajuster : glissez une articulation (rond) pour la replacer sur le dessin") }
+                        else -> { editor.boneAnimate = true; toast("Animer : faites pivoter un os, la clé est posée sur l'image courante") }
+                    }
                     editor.notifyChanged()
-                    toast(if (editor.boneAnimate) "Faites pivoter un os : la clé d'os est posée sur l'image courante" else "Tracez un os ; partez du bout d'un os pour l'enchaîner")
+                }
+                if ((editor.layer?.bones?.size ?: 0) > 0) {
+                    add("🎚 Contrôleurs") { dialogs.showControllers() }
+                    add("📏 Limites") { dialogs.showLimits() }
                 }
                 if (editor.boneAnimate) add(if (editor.boneIK) "IK : oui (tirer l'extrémité)" else "IK : non (rotation directe)", "Cinématique inverse") {
                     editor.boneIK = !editor.boneIK
@@ -658,36 +671,56 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         handler.postDelayed(tick, 1000L / editor.project.fps.coerceAtLeast(1))
     }
 
-    private val audioStart = Runnable { runCatching { player?.start() } }
+    private val players = ArrayList<android.media.MediaPlayer>()
+    private val delayedStarts = ArrayList<Runnable>()
 
-    /** Lecture du son synchronisée sur l'image courante. */
+    private fun clipFile(i: Int, clip: com.pixelpro.anim.model.AudioClip): File {
+        val f = File(cacheDir, "play_${i}_" + (clip.data.length.toLong() * 31 + clip.name.hashCode()) + ".bin")
+        if (!f.exists()) {
+            cacheDir.listFiles { x -> x.name.startsWith("play_${i}_") }?.forEach { it.delete() }
+            f.writeBytes(android.util.Base64.decode(clip.data, android.util.Base64.DEFAULT))
+        }
+        return f
+    }
+
+    /** Lecture de toutes les pistes son, synchronisées sur l'image courante. */
     private fun startAudio() {
         stopAudio()
-        val clip = editor.project.audio ?: return
-        try {
-            val f = File(cacheDir, "play_" + (clip.data.length.toLong() * 31 + clip.name.hashCode()) + ".bin")
-            if (!f.exists()) {
-                cacheDir.listFiles { x -> x.name.startsWith("play_") }?.forEach { it.delete() }
-                f.writeBytes(android.util.Base64.decode(clip.data, android.util.Base64.DEFAULT))
+        for ((i, clip) in editor.project.audioTracks.withIndex()) {
+            try {
+                val mp = android.media.MediaPlayer()
+                mp.setDataSource(clipFile(i, clip).absolutePath)
+                mp.prepare()
+                mp.setVolume(clip.volume.coerceAtMost(1f), clip.volume.coerceAtMost(1f))
+                val ms = ((editor.frame - clip.offsetFrame) * 1000L / editor.project.fps).toInt()
+                players.add(mp)
+                if (ms >= 0) {
+                    if (ms < mp.duration) { mp.seekTo(ms); mp.start() }
+                } else {
+                    val r = Runnable { runCatching { mp.start() } }
+                    delayedStarts.add(r)
+                    handler.postDelayed(r, -ms.toLong())
+                }
+            } catch (e: Exception) {
+                toast("Lecture de « ${clip.name} » impossible : ${e.message}")
             }
-            val mp = android.media.MediaPlayer()
-            mp.setDataSource(f.absolutePath)
-            mp.prepare()
-            mp.setVolume(clip.volume.coerceAtMost(1f), clip.volume.coerceAtMost(1f))
-            val ms = ((editor.frame - clip.offsetFrame) * 1000L / editor.project.fps).toInt()
-            player = mp
-            if (ms >= 0) {
-                if (ms < mp.duration) { mp.seekTo(ms); mp.start() }
-            } else handler.postDelayed(audioStart, -ms.toLong())
-        } catch (e: Exception) {
-            toast("Lecture du son impossible : ${e.message}")
         }
     }
 
     private fun stopAudio() {
-        handler.removeCallbacks(audioStart)
-        player?.let { runCatching { it.stop() }; it.release() }
-        player = null
+        delayedStarts.forEach { handler.removeCallbacks(it) }
+        delayedStarts.clear()
+        players.forEach { runCatching { it.stop() }; it.release() }
+        players.clear()
+    }
+
+    /** Pistes décodées pour l'export (mixage). */
+    private fun decodedTracks(p: Project): List<AudioTools.TrackIn> = p.audioTracks.mapIndexed { i, clip ->
+        val f = File(cacheDir, "mix_$i.bin")
+        f.writeBytes(android.util.Base64.decode(clip.data, android.util.Base64.DEFAULT))
+        val pcm = AudioTools.decodePcm(f)
+        f.delete()
+        AudioTools.TrackIn(pcm, clip.offsetFrame * 1_000_000L / p.fps, clip.volume)
     }
 
     override fun stopPlayback() {
@@ -716,7 +749,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
 
     override fun onTextRequest(localX: Float, localY: Float, editIndex: Int) = dialogs.showText(localX, localY, editIndex)
 
-    override fun onAudioLongPress() = dialogs.showAudio { pickAudio() }
+    override fun onAudioLongPress(track: Int) = dialogs.showTrack(track) { pickAudio() }
 
     // ------------------------------------------------------------------ Menus et dialogues
 
@@ -727,6 +760,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
             "💾  Enregistrer" to { saveCurrent(silent = false) },
             "💾  Enregistrer sous…" to { showSaveAs() },
             "⚙️  Paramètres du projet…" to { showProjectSettings() },
+            "🧍  Importer un personnage (PNG/JPG) avec rig automatique…" to { pickCharacter() },
             "🖼  Importer une image (référence / rotoscopie)…" to { pickImage() },
             "🔊  Son : importer / régler (voix, musique)…" to { dialogs.showAudio { pickAudio() } },
             "📚  Bibliothèque : éléments et poses…" to { dialogs.showLibrary() },
@@ -974,7 +1008,8 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
             ✏️ Pinceau (styles lisse, crayon, marqueur, aérographe) · ╱ Ligne · ⌇ Polyligne · ▭ ◯ Formes · T Texte (apparition lettre par lettre)
             🪣 Remplir : peint la zone fermée par un ou plusieurs traits (trous fermés), dégradés possibles ; toucher une zone peinte change sa couleur
             ✥ Transfo. : déplacer / pivoter / agrandir le calque ou la caméra ; mode Pivot pour placer l'articulation ; trajectoire affichée
-            🦴 Os : créez un squelette puis animez-le (déformation du dessin)
+            🦴 Os : créez un squelette (Créer), animez-le (Animer, IK), replacez les articulations (Ajuster) ; 🎚 contrôleurs, 📏 limites anatomiques
+            🧍 Menu › Importer un personnage : rig automatique complet (visage, membres, doigts, orteils) d'un PNG transparent ou JPG à fond uni
 
             TIMELINE
             ● dessin · A/B… dessin substitué · ─ maintien · ◆ clé (bleu linéaire, violet lissé, rouge maintien) · 🚩 repère · 🔊 son
@@ -1018,6 +1053,46 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         }
     }
 
+    private fun pickCharacter() {
+        val i = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent.createChooser(i, "Choisir le personnage (PNG transparent conseillé)"), REQ_CHARACTER)
+        } catch (e: ActivityNotFoundException) {
+            toast("Aucune application de galerie disponible")
+        }
+    }
+
+    /** Import d'un personnage : retrait du fond uni si besoin, rig complet automatique, rapport. */
+    fun importCharacter(bmp0: Bitmap, name: String, onDone: (() -> Unit)? = null) {
+        val pr = progressDialog("Analyse du personnage…", 1)
+        Thread {
+            try {
+                var bmp = bmp0.copy(Bitmap.Config.ARGB_8888, false)
+                var note = ""
+                if (!com.pixelpro.anim.engine.AutoRig.hasTransparency(bmp)) {
+                    bmp = com.pixelpro.anim.engine.AutoRig.removeBackground(bmp)
+                    note = "Fond uni retiré automatiquement (JPG / sans transparence)"
+                }
+                val rect = Renderer().imageRect(bmp, editor.project, RectF())
+                val rig = com.pixelpro.anim.engine.AutoRig.rig(bmp, rect)
+                val data = ProjectIO.encodeBitmap(bmp)
+                val finalBmp = bmp
+                runOnUiThread {
+                    pr.dialog.dismiss()
+                    editor.addRiggedCharacter(finalBmp, data, name, rig)
+                    dialogs.showRigReport(if (note.isEmpty()) rig.report else listOf(note) + rig.report)
+                    onDone?.invoke()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { pr.dialog.dismiss(); alert("Rig automatique impossible", e.message ?: e.toString()) }
+            }
+        }.start()
+    }
+
     private fun pickAudio() {
         val i = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = "audio/*"
@@ -1042,6 +1117,18 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
+        if (requestCode == REQ_CHARACTER && resultCode == RESULT_OK && uri != null) {
+            Thread {
+                try {
+                    val bmp = decodeSampled(uri, 2048)
+                    val n = displayName(uri).substringBeforeLast('.').ifBlank { "Personnage" }
+                    runOnUiThread { importCharacter(bmp, n) }
+                } catch (e: Exception) {
+                    runOnUiThread { alert("Import impossible", e.message ?: e.toString()) }
+                }
+            }.start()
+            return
+        }
         if (requestCode == REQ_AUDIO && resultCode == RESULT_OK && uri != null) {
             dialogs.importAudio(uri, displayName(uri))
             return
@@ -1155,19 +1242,13 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
                 if (!ok) throw lastErr ?: IOException("Échec de l'encodage")
                 var final = out
                 var audioNote = ""
-                snap.audio?.let { clip ->
-                    runOnUiThread { pr.text.text = "Ajout du son…" }
+                if (snap.audioTracks.isNotEmpty()) {
+                    runOnUiThread { pr.text.text = "Mixage de ${snap.audioTracks.size} piste(s) son…" }
                     try {
-                        val af = File(cacheDir, "export_audio.bin")
-                        af.writeBytes(android.util.Base64.decode(clip.data, android.util.Base64.DEFAULT))
                         val withAudio = File(cacheDir, "export_av.mp4")
-                        AudioTools.muxWithVideo(
-                            out, af, withAudio, clip.offsetFrame * 1_000_000L / snap.fps,
-                            snap.frameCount * 1_000_000L / snap.fps, clip.volume,
-                        )
-                        af.delete()
+                        AudioTools.muxTracks(out, decodedTracks(snap), withAudio, snap.frameCount * 1_000_000L / snap.fps)
                         final = withAudio
-                        audioNote = "\nSon intégré ✅"
+                        audioNote = "\nSon intégré ✅ (${snap.audioTracks.size} piste(s) mixée(s))"
                     } catch (e: Exception) {
                         audioNote = "\n⚠️ Son non intégré (${e.message}) : vidéo muette exportée."
                     }
@@ -1360,16 +1441,16 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
     }
 
     private fun exportWav() {
-        val clip = editor.project.audio ?: run { toast("Aucun son dans ce projet"); return }
-        val name = stamp(editor.project.name) + ".wav"
+        if (editor.project.audioTracks.isEmpty()) { toast("Aucun son dans ce projet"); return }
+        val snap = editor.project.deepCopy()
+        val name = stamp(snap.name) + ".wav"
         Thread {
             try {
-                val src = File(cacheDir, "wav_src.bin")
-                src.writeBytes(android.util.Base64.decode(clip.data, android.util.Base64.DEFAULT))
                 val out = File(cacheDir, name)
-                AudioTools.exportWav(src, out, clip.volume)
+                val maxEnd = snap.audioTracks.maxOf { it.offsetFrame * 1_000_000L / snap.fps + it.durationMs * 1000L }
+                AudioTools.exportMixWav(decodedTracks(snap), max(maxEnd, snap.frameCount * 1_000_000L / snap.fps), out)
                 val saved = MediaSaver.saveDownload(this, out, name, "audio/wav")
-                src.delete(); out.delete()
+                out.delete()
                 runOnUiThread { showResult("Son exporté ✅", "Enregistré dans : ${saved.location}", saved.uri, "audio/wav") }
             } catch (e: Exception) {
                 runOnUiThread { alert("Échec de l'export WAV", e.message ?: e.toString()) }
@@ -1448,6 +1529,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         const val EXTRA_FILE = "project_file"
         private const val REQ_IMAGE = 41
         private const val REQ_AUDIO = 42
+        private const val REQ_CHARACTER = 43
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val BG = 0xFF121318.toInt()

@@ -320,7 +320,14 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     private fun drawBones(c: Canvas, l: Layer) {
         val m = localToView()
-        val def = deformerFor(l)
+        val def = if (editor.boneAdjust) com.pixelpro.anim.engine.BoneDeformer(l.bones, FloatArray(l.bones.size)) else deformerFor(l)
+        if (editor.boneAdjust) {
+            // Extrémités libres (bouts des doigts, orteils, sommet de la tête…) déplaçables
+            for (i in l.bones.indices) if (l.bones.none { it.parent == i }) {
+                val q = floatArrayOf(l.bones[i].tipX, l.bones[i].tipY); m.mapPoints(q)
+                c.drawCircle(q[0], q[1], 5 * density, cursorPaint)
+            }
+        }
         for (i in l.bones.indices) {
             val q = def.posed(i)
             m.mapPoints(q)
@@ -342,6 +349,23 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         val lp = local(x, y)
         val tol = 22 * density / viewM.mapRadius(1f)
         boneIdx = -1
+        adjTip = false
+        if (editor.boneAdjust) {
+            // Articulation la plus proche (début d'os) ou extrémité libre
+            var best = Float.MAX_VALUE
+            for (i in l.bones.indices) {
+                val b = l.bones[i]
+                val d0 = hypot(b.x - lp[0], b.y - lp[1])
+                if (d0 < best) { best = d0; boneIdx = i; adjTip = false }
+                if (l.bones.none { it.parent == i }) {
+                    val d1 = hypot(b.tipX - lp[0], b.tipY - lp[1])
+                    if (d1 < best) { best = d1; boneIdx = i; adjTip = true }
+                }
+            }
+            if (best > tol * 1.5f) { boneIdx = -1; return }
+            editor.checkpoint()
+            return
+        }
         if (editor.boneAnimate) {
             if (l.bones.isEmpty()) { host?.toast("Créez d'abord des os (mode Créer)"); return }
             val def = deformerFor(l)
@@ -364,19 +388,24 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         }
     }
 
+    private var adjTip = false
+
     private fun boneMove(l: Layer, x: Float, y: Float) {
         val lp = local(x, y)
+        if (editor.boneAdjust) {
+            if (boneIdx >= 0) editor.moveJoint(boneIdx, adjTip, lp[0], lp[1])
+            return
+        }
         if (editor.boneAnimate) {
             if (boneIdx < 0) return
             if (editor.boneIK) {
-                editor.setBoneAngles(com.pixelpro.anim.engine.IK.solve(l.bones, boneBase, boneIdx, lp[0], lp[1]))
+                editor.setBoneAngles(com.pixelpro.anim.engine.IK.solve(l.bones, boneBase, boneIdx, lp[0], lp[1], limits = l.limitsOn))
                 return
             }
             val a = Math.toDegrees(atan2((lp[1] - boneJY).toDouble(), (lp[0] - boneJX).toDouble())).toFloat()
             val angles = boneBase.copyOf()
             angles[boneIdx] = boneBase[boneIdx] + norm(a - boneA0)
-            l.boneKeys[editor.frame] = angles
-            editor.notifyChanged()
+            editor.setBoneAngles(angles)
         } else {
             boneEX = lp[0]; boneEY = lp[1]
         }
@@ -673,7 +702,9 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
                 selectDown(x, y)
             }
             Tool.BONE -> {
-                if (!checkDrawable(l) || !computeToLocal()) { mode = Mode.IGNORE; return }
+                val ok = !l.locked && (l.type == LayerType.VECTOR || l.type == LayerType.IMAGE)
+                if (!ok) host?.toast("Os : choisissez un calque de dessin ou un personnage importé (non verrouillé)")
+                if (!ok || !computeToLocal()) { mode = Mode.IGNORE; return }
                 boneDown(l, x, y)
             }
             else -> {
@@ -799,7 +830,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private fun commit(s: Stroke) {
         editor.checkpoint()
         val d = editor.drawingForEdit() ?: return
-        d.strokes.add(s)
+        d.strokes.add(s.copy(art = editor.currentArt))
         editor.notifyChanged()
     }
 
@@ -1024,7 +1055,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         }
         editor.checkpoint()
         val st = Stroke(ShapeKind.REGION, pts, null, 0, 0f, strokeColor())
-        d.strokes.add(0, applyFillStyle(st))
+        d.strokes.add(0, applyFillStyle(st).copy(art = com.pixelpro.anim.model.Art.COLOUR))
         editor.clearSelection()
         editor.notifyChanged()
     }

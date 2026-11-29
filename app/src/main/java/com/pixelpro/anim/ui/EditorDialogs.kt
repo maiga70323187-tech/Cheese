@@ -541,10 +541,40 @@ class EditorDialogs(private val h: DialogHost) {
     // ------------------------------------------------------------------ Outils : options
 
     fun showBrushStyle() {
-        AlertDialog.Builder(a).setTitle("Style de pinceau")
-            .setItems(BrushStyle.values().map { (if (it == e.brushStyle) "● " else "    ") + it.label }.toTypedArray()) { _, w ->
-                e.brushStyle = BrushStyle.values()[w]
-                if (e.tool == Tool.SELECT && e.hasSelection()) e.styleSelection(style = e.brushStyle)
+        val presets = loadPresets()
+        val styles = BrushStyle.values()
+        val items = styles.map { (if (it == e.brushStyle) "● " else "    ") + it.label } +
+            (0 until presets.length()).map { "⭐ " + presets.getJSONObject(it).getString("name") } +
+            listOf("💾 Enregistrer le pinceau actuel…", "🗑 Supprimer un pinceau enregistré…")
+        AlertDialog.Builder(a).setTitle("Pinceaux")
+            .setItems(items.toTypedArray()) { _, w ->
+                when {
+                    w < styles.size -> {
+                        e.brushStyle = styles[w]
+                        if (e.tool == Tool.SELECT && e.hasSelection()) e.styleSelection(style = e.brushStyle)
+                    }
+                    w < styles.size + presets.length() -> {
+                        val o = presets.getJSONObject(w - styles.size)
+                        e.brushStyle = runCatching { BrushStyle.valueOf(o.getString("style")) }.getOrDefault(BrushStyle.SMOOTH)
+                        e.brushSize = o.optDouble("size", 8.0).toFloat()
+                        e.opacity = o.optDouble("opacity", 1.0).toFloat()
+                        e.smoothing = o.optDouble("smoothing", 0.45).toFloat()
+                        if (o.has("color")) e.color = o.getInt("color")
+                        h.toast("Pinceau « ${o.getString("name")} » chargé")
+                    }
+                    w == styles.size + presets.length() -> askName("Nom du pinceau", "${e.brushStyle.label} ${e.brushSize.roundToInt()}") { n ->
+                        presets.put(org.json.JSONObject().put("name", n.ifBlank { "Pinceau" }).put("style", e.brushStyle.name)
+                            .put("size", e.brushSize.toDouble()).put("opacity", e.opacity.toDouble()).put("smoothing", e.smoothing.toDouble()).put("color", e.color))
+                        brushPrefs.edit().putString("brush_presets", presets.toString()).apply()
+                        h.toast("Pinceau enregistré (taille, opacité, lissage, style et couleur)")
+                    }
+                    else -> {
+                        if (presets.length() == 0) { h.toast("Aucun pinceau enregistré"); return@setItems }
+                        AlertDialog.Builder(a).setTitle("Supprimer").setItems((0 until presets.length()).map { presets.getJSONObject(it).getString("name") }.toTypedArray()) { _, k ->
+                            presets.remove(k); brushPrefs.edit().putString("brush_presets", presets.toString()).apply(); h.toast("Supprimé")
+                        }.show()
+                    }
+                }
                 h.refreshUi()
             }.show()
     }
@@ -630,28 +660,49 @@ class EditorDialogs(private val h: DialogHost) {
 
     // ------------------------------------------------------------------ Son
 
+    /** Piste à remplacer au prochain import (-1 = nouvelle piste). */
+    var pendingReplace = -1
+
+    /** Gestion des pistes son (voix, musique, bruitages). */
     fun showAudio(onImport: () -> Unit) {
-        val clip = e.project.audio
-        if (clip == null) { onImport(); return }
+        val tracks = e.project.audioTracks
+        if (tracks.isEmpty()) { pendingReplace = -1; onImport(); return }
+        val items = tracks.mapIndexed { i, t -> (if (i == 0) "🎙 " else "🎵 ") + "${t.name} · ${t.durationMs / 1000f} s · ${(t.volume * 100).roundToInt()} %" } +
+            listOf("＋  Ajouter une piste (musique, bruitage…)", "🎵  Exporter le mixage en WAV")
+        AlertDialog.Builder(a).setTitle("🔊 Pistes son (la 1re sert au lip-sync)")
+            .setItems(items.toTypedArray()) { _, w ->
+                when {
+                    w < tracks.size -> showTrack(w, onImport)
+                    w == tracks.size -> { pendingReplace = -1; onImport() }
+                    else -> h.toast("Menu › Exporter le son en WAV")
+                }
+            }.setNegativeButton("Fermer", null).show()
+    }
+
+    fun showTrack(i: Int, onImport: () -> Unit) {
+        val clip = e.project.audioTracks.getOrNull(i) ?: return
         val (scroll, b) = box()
         e.checkpoint()
+        val c = e.project.audioTracks[i]
         b.addView(note("${clip.name} · ${clip.durationMs / 1000f} s"))
-        b.addView(slider("Décalage (images)", -e.project.fps * 20, e.project.fps * 20, clip.offsetFrame) { clip.offsetFrame = it; e.notifyChanged() })
-        b.addView(slider("Volume", 0, 200, (clip.volume * 100).roundToInt(), { "$it %" }) { clip.volume = it / 100f })
+        b.addView(slider("Décalage (images)", -e.project.fps * 20, e.project.fps * 20, c.offsetFrame) { c.offsetFrame = it; e.notifyChanged() })
+        b.addView(slider("Volume", 0, 200, (c.volume * 100).roundToInt(), { "$it %" }) { c.volume = it / 100f })
         b.addView(row(
-            button("Remplacer…") { onImport() },
-            button("Supprimer le son") { e.project.audio = null; e.notifyChanged(); h.toast("Son retiré") },
+            button("Remplacer…") { pendingReplace = i; onImport() },
+            button("Supprimer la piste") { e.project.audioTracks.removeAt(i); e.notifyChanged(); h.toast("Piste retirée") },
         ))
-        b.addView(note("Le son est lu pendant la lecture et intégré à l'export MP4. La forme d'onde s'affiche sous les calques."))
-        AlertDialog.Builder(a).setTitle("🔊 Piste son").setView(scroll)
+        b.addView(note("Toutes les pistes sont lues ensemble et mixées dans l'export MP4 / WAV."))
+        AlertDialog.Builder(a).setTitle("Piste ${i + 1}").setView(scroll)
             .setPositiveButton("OK", null)
             .setNegativeButton("Annuler") { _, _ -> e.undo() }
             .setCancelable(false).show()
     }
 
-    /** Import d'un fichier audio (thread de fond) : analyse de la forme d'onde puis ajout au projet. */
+    /** Import d'un fichier audio (thread de fond) : analyse de la forme d'onde puis ajout (ou remplacement) de piste. */
     fun importAudio(uri: Uri, displayName: String) {
         h.toast("Analyse du son…")
+        val replace = pendingReplace
+        pendingReplace = -1
         Thread {
             try {
                 val bytes = a.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Fichier illisible")
@@ -662,8 +713,10 @@ class EditorDialogs(private val h: DialogHost) {
                 val mime = a.contentResolver.getType(uri) ?: "audio/mpeg"
                 val clip = AudioClip(displayName, mime, android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), an.durationMs, an.peaks)
                 a.runOnUiThread {
-                    e.setAudio(clip)
-                    h.toast("Son ajouté (${an.durationMs / 1000} s) — appui long sur 🔊 dans la timeline pour le régler")
+                    if (replace in e.project.audioTracks.indices) {
+                        e.checkpoint(); e.project.audioTracks[replace] = clip; e.notifyChanged()
+                    } else e.addAudioTrack(clip)
+                    h.toast("Son ajouté (${an.durationMs / 1000} s) — appui long sur la piste dans la timeline pour la régler")
                 }
             } catch (ex: Exception) {
                 a.runOnUiThread {
@@ -672,6 +725,78 @@ class EditorDialogs(private val h: DialogHost) {
             }
         }.start()
     }
+
+    // ------------------------------------------------------------------ Rig : contrôleurs, limites, rapport
+
+    fun showControllers() {
+        val l = e.layer ?: return
+        if (l.bones.isEmpty()) { h.toast("Ce calque n'a pas de squelette"); return }
+        val (scroll, b) = box()
+        b.addView(note("Chaque curseur pilote plusieurs os et pose une clé sur l'image ${e.frame + 1}. Les limites anatomiques restent appliquées."))
+        e.checkpoint()
+        l.controllers.forEachIndexed { i, c ->
+            val cur = c.targets.entries.firstOrNull()?.let { (bi, t) -> if (t != 0f) (l.boneAnglesAt(e.frame).getOrElse(bi) { 0f } / t).coerceIn(0f, 1f) else 0f } ?: 0f
+            b.addView(slider(c.name, 0, 100, (cur * 100).roundToInt(), { "$it %" }) { v -> e.applyController(i, v / 100f) })
+        }
+        b.addView(button("＋ Créer un contrôleur à partir de la pose actuelle") {
+            askName("Nom du contrôleur", "Pose ${l.controllers.size + 1}") { n -> if (e.controllerFromPose(n.ifBlank { "Pose" })) h.toast("Contrôleur créé") else h.toast("Posez d'abord des os (pose différente du repos)") }
+        })
+        AlertDialog.Builder(a).setTitle("🎚 Contrôleurs de pose — ${l.name}").setView(scroll)
+            .setPositiveButton("OK", null)
+            .setNegativeButton("Annuler") { _, _ -> e.undo() }
+            .setCancelable(false).show()
+    }
+
+    fun showLimits() {
+        val l = e.layer ?: return
+        if (l.bones.isEmpty()) { h.toast("Ce calque n'a pas de squelette"); return }
+        val (scroll, b) = box()
+        e.checkpoint()
+        b.addView(CheckBox(a).apply {
+            text = "Limites anatomiques actives"
+            isChecked = l.limitsOn
+            setOnCheckedChangeListener { _, c -> l.limitsOn = c; e.notifyChanged() }
+        })
+        b.addView(button("↺ Rétablir les limites anatomiques par défaut") {
+            for (i in l.bones.indices) {
+                val bn = l.bones[i]
+                val (lo, hi) = com.pixelpro.anim.engine.AutoRig.limitsFor(bn.name, bn.angle)
+                l.bones[i] = bn.copy(minA = lo, maxA = hi)
+            }
+            h.toast("Limites rétablies (rouvrez pour voir les valeurs)")
+        })
+        b.addView(note("Angles relatifs à la pose de repos. Exemple : coude 0° → 150° de flexion, jamais à l'envers."))
+        for (i in l.bones.indices) {
+            val bn = l.bones[i]
+            b.addView(label(bn.name.ifEmpty { "Os ${i + 1}" }))
+            b.addView(slider("Minimum", -180, 0, bn.minA.roundToInt(), { "$it°" }) { v -> l.bones[i] = l.bones[i].copy(minA = v.toFloat()) })
+            b.addView(slider("Maximum", 0, 180, bn.maxA.roundToInt(), { "$it°" }) { v -> l.bones[i] = l.bones[i].copy(maxA = v.toFloat()) })
+        }
+        AlertDialog.Builder(a).setTitle("📏 Limites anatomiques — ${l.name}").setView(scroll)
+            .setPositiveButton("OK") { _, _ ->
+                // Les clés existantes sont ramenées dans les nouvelles limites
+                for (k in l.boneKeys.keys.toList()) l.boneKeys[k] = l.clampAngles(l.boneKeys[k]!!)
+                e.notifyChanged()
+            }
+            .setNegativeButton("Annuler") { _, _ -> e.undo() }
+            .setCancelable(false).show()
+    }
+
+    fun showRigReport(report: List<String>) {
+        AlertDialog.Builder(a).setTitle("🧍 Rig automatique posé")
+            .setMessage(report.joinToString("\n• ", prefix = "• ") +
+                "\n\nÉtapes suivantes :\n1. Outil Os › mode « Ajuster » : corrigez les articulations mal placées (glissez les ronds).\n" +
+                "2. Mode « Animer » + IK : tirez une main ou un pied, la chaîne suit en respectant les limites.\n" +
+                "3. 🎚 Contrôleurs : fermer les mains, plier coudes et genoux, pencher la tête…\n" +
+                "G / D = gauche / droite du personnage vu de face.")
+            .setPositiveButton("Commencer", null).show()
+    }
+
+    // ------------------------------------------------------------------ Pinceaux personnalisés
+
+    private val brushPrefs get() = a.getSharedPreferences("pixelpro_anim", Activity.MODE_PRIVATE)
+
+    private fun loadPresets(): org.json.JSONArray = runCatching { org.json.JSONArray(brushPrefs.getString("brush_presets", "[]")) }.getOrDefault(org.json.JSONArray())
 
     /** Éditeur de courbe d'accélération : deux poignées déplaçables (comme une « Function View » simplifiée). */
     @android.annotation.SuppressLint("ViewConstructor", "ClickableViewAccessibility")

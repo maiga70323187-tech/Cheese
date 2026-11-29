@@ -35,11 +35,13 @@ object ProjectIO {
         o.put("background", p.background)
         o.put("palette", JSONArray().apply { p.palette.forEach { put(it) } })
         if (p.markers.isNotEmpty()) o.put("markers", JSONArray().apply { p.markers.forEach { (f, l) -> put(JSONArray().put(f).put(l)) } })
-        p.audio?.let { a ->
-            o.put("audio", JSONObject().put("name", a.name).put("mime", a.mime).put("data", a.data)
-                .put("duration", a.durationMs).put("offset", a.offsetFrame).put("volume", r(a.volume))
-                .put("peaks", floatsToString(a.peaks, 100f)))
-        }
+        if (p.audioTracks.isNotEmpty()) o.put("tracks", JSONArray().apply {
+            p.audioTracks.forEach { a ->
+                put(JSONObject().put("name", a.name).put("mime", a.mime).put("data", a.data)
+                    .put("duration", a.durationMs).put("offset", a.offsetFrame).put("volume", r(a.volume))
+                    .put("peaks", floatsToString(a.peaks, 100f)))
+            }
+        })
         o.put("layers", JSONArray().apply { p.layers.forEach { put(layerToJson(it)) } })
         return o
     }
@@ -84,7 +86,13 @@ object ProjectIO {
         }
         lo.put("transforms", ta)
         if (l.bones.isNotEmpty()) {
-            lo.put("bones", JSONArray().apply { l.bones.forEach { put(JSONArray().put(it.parent).put(r(it.x)).put(r(it.y)).put(r(it.length)).put(r(it.angle))) } })
+            lo.put("bones", JSONArray().apply { l.bones.forEach { put(JSONArray().put(it.parent).put(r(it.x)).put(r(it.y)).put(r(it.length)).put(r(it.angle)).put(it.name).put(r(it.minA)).put(r(it.maxA))) } })
+            if (!l.limitsOn) lo.put("limitsOff", true)
+            if (l.controllers.isNotEmpty()) lo.put("controllers", JSONArray().apply {
+                l.controllers.forEach { c ->
+                    put(JSONObject().put("name", c.name).put("t", JSONArray().apply { c.targets.forEach { (k, v) -> put(JSONArray().put(k).put(r(v))) } }))
+                }
+            })
             lo.put("boneKeys", JSONArray().apply { l.boneKeys.forEach { (f, v) -> put(JSONArray().put(f).put(floatsToString(v, 100f))) } })
         }
         return lo
@@ -135,6 +143,7 @@ object ProjectIO {
         if (s.fillType != FillType.SOLID) o.put("ft", s.fillType.name)
         s.fillColor2?.let { o.put("fl2", it) }
         if (s.textAnim != 0) o.put("ta", s.textAnim)
+        if (s.art != Art.LINE) o.put("art", s.art)
         return o
     }
 
@@ -166,13 +175,13 @@ object ProjectIO {
         o.optJSONArray("markers")?.let { a ->
             for (i in 0 until a.length()) { val m = a.getJSONArray(i); p.markers[m.getInt(0)] = m.getString(1) }
         }
-        o.optJSONObject("audio")?.let { a ->
-            p.audio = AudioClip(
-                a.optString("name", "Son"), a.optString("mime", "audio/mpeg"), a.getString("data"),
-                a.optLong("duration", 0), parseFloats(a.optString("peaks", "")),
-                a.optInt("offset", 0), a.optDouble("volume", 1.0).toFloat(),
-            )
-        }
+        fun clip(a: JSONObject) = AudioClip(
+            a.optString("name", "Son"), a.optString("mime", "audio/mpeg"), a.getString("data"),
+            a.optLong("duration", 0), parseFloats(a.optString("peaks", "")),
+            a.optInt("offset", 0), a.optDouble("volume", 1.0).toFloat(),
+        )
+        o.optJSONObject("audio")?.let { p.audioTracks.add(clip(it)) }
+        o.optJSONArray("tracks")?.let { t -> for (i in 0 until t.length()) p.audioTracks.add(clip(t.getJSONObject(i))) }
         val layers = o.optJSONArray("layers") ?: JSONArray()
         for (i in 0 until layers.length()) p.layers.add(layerFromJson(layers.getJSONObject(i)))
         if (p.layers.none { it.type != LayerType.CAMERA }) p.layers.add(0, Layer("Calque 1").apply { drawings[0] = Drawing("1") })
@@ -227,7 +236,16 @@ object ProjectIO {
         lo.optJSONArray("bones")?.let { ba ->
             for (j in 0 until ba.length()) {
                 val b = ba.getJSONArray(j)
-                l.bones.add(Bone(b.getInt(0), b.getDouble(1).toFloat(), b.getDouble(2).toFloat(), b.getDouble(3).toFloat(), b.getDouble(4).toFloat()))
+                l.bones.add(Bone(b.getInt(0), b.getDouble(1).toFloat(), b.getDouble(2).toFloat(), b.getDouble(3).toFloat(), b.getDouble(4).toFloat(),
+                    b.optString(5, ""), b.optDouble(6, -180.0).toFloat(), b.optDouble(7, 180.0).toFloat()))
+            }
+        }
+        l.limitsOn = !lo.optBoolean("limitsOff", false)
+        lo.optJSONArray("controllers")?.let { ca ->
+            for (j in 0 until ca.length()) {
+                val c = ca.getJSONObject(j)
+                val t = c.getJSONArray("t")
+                l.controllers.add(PoseController(c.getString("name"), (0 until t.length()).associate { k -> t.getJSONArray(k).getInt(0) to t.getJSONArray(k).getDouble(1).toFloat() }))
             }
         }
         lo.optJSONArray("boneKeys")?.let { ka ->
@@ -269,6 +287,7 @@ object ProjectIO {
             runCatching { FillType.valueOf(o.optString("ft", "SOLID")) }.getOrDefault(FillType.SOLID),
             if (o.has("fl2")) o.getInt("fl2") else null,
             o.optInt("ta", 0),
+            o.optInt("art", if (kind == ShapeKind.REGION) Art.COLOUR else Art.LINE),
         )
     }
 

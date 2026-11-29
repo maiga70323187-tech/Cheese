@@ -29,7 +29,7 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
     interface Host {
         fun onLayerLongPress(index: Int)
         fun stopPlayback()
-        fun onAudioLongPress() {}
+        fun onAudioLongPress(track: Int) {}
     }
 
     var host: Host? = null
@@ -54,8 +54,8 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
     private val keyText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF15161A.toInt(); textSize = 9.5f * sp; isFakeBoldText = true }
     private val diamond = Path()
 
-    private val hasAudio get() = editor.project.audio != null
-    private val rowCount get() = editor.project.layers.size + (if (hasAudio) 1 else 0)
+    private val tracks get() = editor.project.audioTracks
+    private val rowCount get() = editor.project.layers.size + tracks.size
 
     private val gd = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean {
@@ -72,7 +72,8 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
 
         override fun onLongPress(e: MotionEvent) {
             if (e.x < labelW && e.y > headerH) {
-                if (isAudioRow(e.y)) { host?.onAudioLongPress(); return }
+                val t = audioTrackAt(e.y)
+                if (t >= 0) { host?.onAudioLongPress(t); return }
                 val li = layerAtY(e.y)
                 if (li >= 0) {
                     editor.selectLayer(li)
@@ -111,7 +112,10 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
 
     private fun rowAtY(y: Float) = ((y - headerH + sy) / rowH).toInt()
 
-    private fun isAudioRow(y: Float) = hasAudio && rowAtY(y) == editor.project.layers.size
+    private fun audioTrackAt(y: Float): Int {
+        val t = rowAtY(y) - editor.project.layers.size
+        return if (t in tracks.indices) t else -1
+    }
 
     private fun layerAtY(y: Float): Int {
         val row = rowAtY(y)
@@ -133,7 +137,7 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
             if (x > labelW) editor.setFrame(colAt(x))
             return
         }
-        if (isAudioRow(y)) {
+        if (audioTrackAt(y) >= 0) {
             if (x > labelW) editor.setFrame(colAt(x))
             return
         }
@@ -251,13 +255,12 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
             c.drawLine(labelW, top + rowH, w, top + rowH, stroke)
         }
         // ---- Piste son (forme d'onde)
-        val audio = p.audio
-        if (audio != null) {
-            val top = headerH + rows * rowH - sy
+        for ((ti, audio) in p.audioTracks.withIndex()) {
+            val top = headerH + (rows + ti) * rowH - sy
             val mid = top + rowH / 2f
             fill.color = 0xFF1E2A2E.toInt()
             c.drawRect(labelW, top, w, top + rowH, fill)
-            fill.color = 0xFF4DB6AC.toInt()
+            fill.color = if (ti == 0) 0xFF4DB6AC.toInt() else 0xFF7986CB.toInt()
             for (col in firstCol..min(lastCol, p.frameCount - 1)) {
                 val lv = audio.levelAtFrame(col, p.fps)
                 if (lv <= 0f) continue
@@ -334,11 +337,11 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
             stroke.color = 0xFF15161A.toInt()
             c.drawLine(0f, top + rowH, labelW, top + rowH, stroke)
         }
-        if (audio != null) {
-            val top = headerH + rows * rowH - sy
+        for ((ti, audio) in p.audioTracks.withIndex()) {
+            val top = headerH + (rows + ti) * rowH - sy
             fill.color = 0xFF1E2A2E.toInt()
             c.drawRect(0f, top, labelW, top + rowH, fill)
-            val name = TextUtils.ellipsize("🔊 " + audio.name, text, labelW - 10 * d, TextUtils.TruncateAt.END).toString()
+            val name = TextUtils.ellipsize((if (ti == 0) "🎙 " else "🎵 ") + audio.name, text, labelW - 10 * d, TextUtils.TruncateAt.END).toString()
             c.drawText(name, 6 * d, top + rowH / 2f + 4.5f * sp, text)
         }
         c.restore()

@@ -76,6 +76,10 @@ class Editor(initial: Project) {
     var pivotMode = false
     var boneAnimate = false
     var boneIK = false
+    /** Mode « Ajuster » de l'outil Os : déplacer les articulations du squelette au repos. */
+    var boneAdjust = false
+    /** Couche d'art des nouveaux traits (voir Art). */
+    var currentArt = com.pixelpro.anim.model.Art.LINE
     var pointEdit = false
     /** Table lumineuse : pelure d'oignon sur tous les calques. */
     var onionAll = false
@@ -611,7 +615,7 @@ class Editor(initial: Project) {
 
     fun addBone(b: com.pixelpro.anim.model.Bone): Boolean {
         val l = layer ?: return false
-        if (l.type != LayerType.VECTOR || l.locked) return false
+        if ((l.type != LayerType.VECTOR && l.type != LayerType.IMAGE) || l.locked) return false
         checkpoint()
         l.bones.add(b)
         l.boneKeys.replaceAll { _, v -> FloatArray(l.bones.size) { v.getOrElse(it) { 0f } } }
@@ -728,7 +732,7 @@ class Editor(initial: Project) {
 
     fun setBoneAngles(angles: FloatArray) {
         val l = layer ?: return
-        l.boneKeys[frame] = angles
+        l.boneKeys[frame] = l.clampAngles(angles)
         notifyChanged()
     }
 
@@ -918,6 +922,95 @@ class Editor(initial: Project) {
     }
 
     // ---------- Son ----------
+
+    // ---------- Personnage riggé automatiquement ----------
+
+    /** Ajoute un personnage importé (image + squelette complet + contrôleurs) au-dessus du calque actif. */
+    fun addRiggedCharacter(bmp: Bitmap, data: String, name: String, rig: com.pixelpro.anim.engine.AutoRig.Result): Layer {
+        checkpoint()
+        val l = Layer(name, LayerType.IMAGE)
+        l.image = bmp
+        l.imageData = data
+        l.bones = rig.bones.toMutableList()
+        l.controllers = rig.controllers.toMutableList()
+        l.limitsOn = true
+        insertAboveCurrent(l)
+        tool = Tool.BONE
+        boneAnimate = true
+        boneAdjust = false
+        boneIK = true
+        notifyChanged()
+        return l
+    }
+
+    /**
+     * Déplace une articulation au repos (mode Ajuster) : le début de l'os `i`, ou son extrémité si `tip`.
+     * Les os reliés (parent dont l'extrémité coïncide, enfants qui partent de l'extrémité) suivent.
+     */
+    fun moveJoint(i: Int, tip: Boolean, x: Float, y: Float) {
+        val l = layer ?: return
+        val bones = l.bones
+        val b = bones.getOrNull(i) ?: return
+        fun rebuild(k: Int, sx: Float, sy: Float, ex: Float, ey: Float) {
+            val o = bones[k]
+            val len = kotlin.math.hypot(ex - sx, ey - sy).coerceAtLeast(1f)
+            val ang = Math.toDegrees(kotlin.math.atan2((ey - sy).toDouble(), (ex - sx).toDouble())).toFloat()
+            bones[k] = o.copy(x = sx, y = sy, length = len, angle = ang)
+        }
+        val eps = 0.75f
+        if (tip) {
+            val ox = b.tipX; val oy = b.tipY
+            rebuild(i, b.x, b.y, x, y)
+            for (k in bones.indices) if (bones[k].parent == i && kotlin.math.hypot(bones[k].x - ox, bones[k].y - oy) < eps) rebuild(k, x, y, bones[k].tipX, bones[k].tipY)
+        } else {
+            val ox = b.x; val oy = b.y
+            for (k in bones.indices) {
+                val o = bones[k]
+                if (kotlin.math.hypot(o.x - ox, o.y - oy) < eps) rebuild(k, x, y, o.tipX, o.tipY)
+                else if (kotlin.math.hypot(o.tipX - ox, o.tipY - oy) < eps) rebuild(k, o.x, o.y, x, y)
+            }
+        }
+        notifyChanged()
+    }
+
+    /** Applique un contrôleur (0..1) sur l'image courante : pose une clé d'os. */
+    fun applyController(index: Int, value: Float) {
+        val l = layer ?: return
+        val c = l.controllers.getOrNull(index) ?: return
+        val a = l.boneAnglesAt(frame)
+        for ((b, t) in c.targets) if (b in a.indices) a[b] = t * value
+        l.boneKeys[frame] = l.clampAngles(a)
+        notifyChanged()
+    }
+
+    /** Crée un contrôleur à partir de la pose courante (os écartés du repos). */
+    fun controllerFromPose(name: String): Boolean {
+        val l = layer ?: return false
+        val a = l.boneAnglesAt(frame)
+        val t = a.indices.filter { kotlin.math.abs(a[it]) > 0.5f }.associateWith { a[it] }
+        if (t.isEmpty()) return false
+        checkpoint()
+        l.controllers.add(com.pixelpro.anim.model.PoseController(name, t))
+        notifyChanged()
+        return true
+    }
+
+    // ---------- Pistes son ----------
+
+    fun addAudioTrack(a: AudioClip) {
+        checkpoint()
+        project.audioTracks.add(a)
+        val end = a.offsetFrame + (a.durationMs * project.fps / 1000).toInt() + 1
+        if (end > project.frameCount) project.frameCount = end
+        notifyChanged()
+    }
+
+    fun removeAudioTrack(i: Int) {
+        if (i !in project.audioTracks.indices) return
+        checkpoint()
+        project.audioTracks.removeAt(i)
+        notifyChanged()
+    }
 
     fun setAudio(a: AudioClip?) {
         checkpoint()

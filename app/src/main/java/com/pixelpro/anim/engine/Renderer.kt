@@ -183,7 +183,18 @@ class Renderer {
 
     private fun drawRaw(c: Canvas, p: Project, layer: Layer, frame: Int, tint: Int?, alphaMul: Float) {
         when (layer.type) {
-            LayerType.IMAGE -> layer.image?.let { drawImageFit(c, it, p) }
+            LayerType.IMAGE -> layer.image?.let { b ->
+                if (layer.bones.isNotEmpty() && layer.boneKeys.isNotEmpty()) {
+                    val ang = layer.boneAnglesAt(frame)
+                    if (ang.any { it != 0f }) {
+                        val r = RectF(imageRect(b, p, dst))
+                        val skin = SkinCache.get(layer, b, r)
+                        c.drawBitmapMesh(b, skin.mw, skin.mh, skin.deform(BoneDeformer(layer.bones, ang)), 0, null, 0, bmpPaint)
+                        return
+                    }
+                }
+                drawImageFit(c, b, p)
+            }
             LayerType.VECTOR -> {
                 val key = layer.keyAt(frame) ?: return
                 val d = layer.drawings[key] ?: return
@@ -194,7 +205,8 @@ class Renderer {
                 } else null
                 val fx = layer.effects
                 val wave = if (fx.wave > 0f) WaveDeformer(fx.wave, fx.waveLength, fx.waveSpeed, frame / p.fps.toFloat()) else null
-                for (s in d.strokes) {
+                for (art in 0..3) for (s in d.strokes) {
+                    if (s.art != art) continue
                     var st = def?.apply(s) ?: s
                     if (wave != null) st = wave.apply(st)
                     drawStroke(c, st, tint, alphaMul)
@@ -305,6 +317,7 @@ class Renderer {
                 needLayer = true
                 alpha = (a * 0.6f).toInt()
             }
+            BrushStyle.CALLIGRAPHY -> {}
             BrushStyle.AIRBRUSH -> {
                 if (mask == null) line.maskFilter = BlurMaskFilter(max(1f, s.width * 0.5f), BlurMaskFilter.Blur.NORMAL)
                 alpha = (a * 0.75f).toInt()
@@ -312,7 +325,8 @@ class Renderer {
         }
         val pr = s.pressures
         val n = s.pointCount
-        val variable = s.kind == ShapeKind.FREEHAND && pr != null && n > 1 && pr.size >= n && s.style != BrushStyle.MARKER
+        val calli = s.style == BrushStyle.CALLIGRAPHY && n > 1 && (s.kind == ShapeKind.FREEHAND || s.kind == ShapeKind.LINE || s.kind == ShapeKind.POLYLINE)
+        val variable = calli || (s.kind == ShapeKind.FREEHAND && pr != null && n > 1 && pr.size >= n && s.style != BrushStyle.MARKER)
         if (variable || needLayer || (alpha < 255 && s.style == BrushStyle.MARKER)) {
             // Composition dans un calque : pas de surépaisseur aux recouvrements
             val b = s.bounds()
@@ -321,7 +335,12 @@ class Renderer {
             if (variable) {
                 val pts = s.points
                 for (i in 1 until n) {
-                    line.strokeWidth = max(0.5f, width * (pr!![i - 1] + pr[i]) * 0.5f)
+                    val p0 = if (pr != null && pr.size >= n) (pr[i - 1] + pr[i]) * 0.5f else 1f
+                    val nib = if (calli) {
+                        val a = kotlin.math.atan2(pts[2 * i + 1] - pts[2 * i - 1], pts[2 * i] - pts[2 * i - 2]) - (Math.PI / 4).toFloat()
+                        0.15f + 0.85f * kotlin.math.abs(kotlin.math.sin(a))
+                    } else 1f
+                    line.strokeWidth = max(0.5f, width * p0 * nib)
                     c.drawLine(pts[2 * i - 2], pts[2 * i - 1], pts[2 * i], pts[2 * i + 1], line)
                 }
             } else {

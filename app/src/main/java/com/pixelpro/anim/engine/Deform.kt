@@ -122,8 +122,11 @@ class WaveDeformer(private val amp: Float, private val length: Float, private va
 
 /** Cinématique inverse (CCD) : oriente la chaîne d'os pour amener l'extrémité vers la cible. */
 object IK {
-    fun solve(bones: List<Bone>, angles: FloatArray, end: Int, gx: Float, gy: Float, maxChain: Int = 4, iterations: Int = 20): FloatArray {
-        val a = FloatArray(bones.size) { angles.getOrElse(it) { 0f } }
+    fun solve(
+        bones: List<Bone>, angles: FloatArray, end: Int, gx: Float, gy: Float,
+        maxChain: Int = 4, iterations: Int = 20, limits: Boolean = false,
+    ): FloatArray {
+        val a = FloatArray(bones.size) { angles.getOrElse(it) { 0f }.let { v -> if (limits) bones[it].clamp(v) else v } }
         val chain = ArrayList<Int>()
         var b = end
         while (b >= 0 && chain.size < maxChain) { chain.add(b); b = bones[b].parent }
@@ -138,6 +141,7 @@ object IK {
                 while (delta > 180f) delta -= 360f
                 while (delta < -180f) delta += 360f
                 a[j] += delta
+                if (limits) a[j] = bones[j].clamp(a[j])
             }
             val t = BoneDeformer(bones, a).posed(end)
             if (kotlin.math.hypot(t[2] - gx, t[3] - gy) < 0.5f) return a
