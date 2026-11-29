@@ -1,5 +1,7 @@
 # Rétro-ingénierie fonctionnelle : de Toon Boom Harmony à PixelPro Anim (Android)
 
+> Version 2.0.0 : le détail rubrique par rubrique du cahier des charges (inventaire Harmony 27.1 Premium) est dans [cahier-des-charges-couverture.md](cahier-des-charges-couverture.md).
+
 ## 1. Cadre et méthode
 
 **Objectif :** reproduire sur Android, dans une application originale, les principes de travail d'un logiciel d'animation 2D professionnel de référence (Toon Boom Harmony).
@@ -29,18 +31,18 @@ Harmony est un logiciel commercial sous licence. Sa décompilation est interdite
 | **Palettes de couleurs** | Couleurs constantes d'un plan à l'autre (charte) | Palette enregistrée dans le projet, saisie hexadécimale, pipette | ✅ |
 | **Pelure d'oignon (onion skin)** | Voir les dessins voisins pour garder le mouvement cohérent | Dessins précédents en rouge, suivants en vert, nombre réglable (0 à 5) | ✅ |
 | **Pegs / clés de transformation** | Animer position, rotation, échelle par interpolation (animation « cut-out ») | `Layer.transforms : TreeMap<image, Transform>`, interpolation linéaire ou accélérée (*ease in-out*). Clé automatique avec l'outil ✥ | ✅ |
-| **Pivot** | Point autour duquel tourne un élément | Pivot au centre de scène, affiché avec l'outil Transformer | ✅ (pivot réglable : à venir) |
+| **Pivot** | Point autour duquel tourne un élément | Pivot réglable par calque (Transfo. › mode Pivot) | ✅ |
 | **Calque image / table lumineuse** | Rotoscopie, décors importés | Calque IMAGE importé de la galerie, opacité 60 % par défaut | ✅ |
-| **Scène / caméra / résolution** | Cadre de diffusion | Formats 16:9, 9:16, 1:1, 4:5, 720p, et cadence de 8 à 30 i/s | ✅ (caméra animée : à venir) |
+| **Scène / caméra / résolution** | Cadre de diffusion | Formats 16:9, 9:16, 1:1, 4:5, 720p, cadence de 8 à 30 i/s, caméra animée | ✅ |
 | **Rendu / export** | Livrer le film | MP4 H.264 natif (MediaCodec), séquence PNG (fond transparent possible), image unique | ✅ |
 | **Annuler / rétablir** | Sécurité | Instantanés structurels (40 niveaux) | ✅ |
-| Vue nodale (Node View) | Composer effets et hiérarchies | — | 🔜 Phase 3 |
-| Hiérarchie de pegs (parent/enfant) | Rig de personnage (bras → avant-bras → main) | — | 🔜 Phase 2 |
-| Déformateurs (os, courbes) | Plier des membres sans redessiner | — | 🔜 Phase 3 |
-| Synchronisation labiale | Associer bouches et phonèmes | — | 🔜 Phase 2 (via import audio) |
-| Son dans la timeline | Caler l'animation sur la voix | — | 🔜 Phase 2 |
-| Multiplan / caméra 3D | Profondeur, travellings | — | 🔜 Phase 3 |
-| Effets (flou, ombre, lueur) | Finition | — | 🔜 Phase 3 |
+| Vue nodale (Node View) | Composer effets et hiérarchies | Remplacée par calques + modes de fusion + masques + effets | 🟡 |
+| **Hiérarchie de pegs (parent/enfant)** | Rig de personnage (bras → avant-bras → main) | `Layer.parentId`, `Project.worldMatrix`, pivots réglables | ✅ |
+| **Déformateurs (os)** | Plier des membres sans redessiner | `BoneDeformer` : os en chaîne, mélange pondéré | ✅ (os) |
+| **Synchronisation labiale** | Associer bouches et phonèmes | Substitution de dessins nommés A–X, manuelle ou automatique (volume) | ✅ |
+| **Son dans la timeline** | Caler l'animation sur la voix | Forme d'onde, décalage, lecture, mixage dans le MP4 | ✅ |
+| **Multiplan / caméra** | Profondeur, travellings | Calque caméra animé + profondeur par calque (parallaxe), tremblement | ✅ (2D) |
+| **Effets (flou, ombre, lueur)** | Finition | `LayerEffects` + particules (pluie, neige, feu…) | ✅ |
 
 ## 3. Architecture de l'application
 
@@ -65,7 +67,7 @@ app/src/main/java/com/pixelpro/anim/
 ## 4. Vérifications effectuées
 
 - Compilation de l'APK (signature de démonstration vérifiée avec `apksigner`).
-- 15 tests automatisés (Robolectric, rendu graphique natif) :
+- 32 tests automatisés (Robolectric, rendu graphique natif) :
   - format de projet : aller-retour complet ;
   - exposition et maintiens ;
   - interpolation linéaire et accélérée ;
@@ -76,7 +78,7 @@ app/src/main/java/com/pixelpro/anim/
   - rendu (remplissage, trait, transformation, fond transparent) ;
   - calque image ;
   - parcours utilisateur complet simulé au doigt, en portrait et en paysage, avec captures d'écran (`docs/captures/`).
-- **Non vérifié automatiquement : l'export MP4.** Il dépend de l'encodeur matériel de chaque téléphone. Il est à tester sur 2 ou 3 appareils réels (voir la recette ci-dessous). En cas d'échec, l'application propose le 720p ou la séquence PNG.
+- **Non vérifiés automatiquement : l'export MP4, le son intégré au MP4 et la lecture du son.** Ils dépendent des codecs matériels de chaque téléphone et sont à tester sur 2 ou 3 appareils réels (voir la recette ci-dessous). En cas d'échec, l'application propose le 720p ou la séquence PNG.
 
 ## 5. Recette sur appareil réel (à faire)
 

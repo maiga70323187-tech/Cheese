@@ -8,6 +8,8 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -28,7 +30,9 @@ import android.widget.Toast
 import com.pixelpro.anim.editor.Editor
 import com.pixelpro.anim.editor.Tool
 import com.pixelpro.anim.engine.Renderer
+import com.pixelpro.anim.export.AudioTools
 import com.pixelpro.anim.export.FrameRenderer
+import com.pixelpro.anim.export.GifEncoder
 import com.pixelpro.anim.export.MediaSaver
 import com.pixelpro.anim.export.VideoExporter
 import com.pixelpro.anim.model.LayerType
@@ -36,6 +40,8 @@ import com.pixelpro.anim.model.Project
 import com.pixelpro.anim.model.ProjectIO
 import com.pixelpro.anim.data.ProjectRepository
 import com.pixelpro.anim.ui.CanvasView
+import com.pixelpro.anim.ui.DialogHost
+import com.pixelpro.anim.ui.EditorDialogs
 import com.pixelpro.anim.ui.ProjectDialogs
 import com.pixelpro.anim.ui.TimelineView
 import java.io.File
@@ -47,9 +53,17 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
+class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost {
 
-    private lateinit var editor: Editor
+    override lateinit var editor: Editor
+    override val activity: Activity get() = this
+    private val dialogs by lazy { EditorDialogs(this) }
+    private var contextBar: LinearLayout? = null
+    private var contextScroll: View? = null
+    private var contextKey = ""
+    private var fullscreen = false
+    private val topBars = ArrayList<View>()
+    private var player: android.media.MediaPlayer? = null
     private var canvasView: CanvasView? = null
     private var timeline: TimelineView? = null
     private val toolButtons = HashMap<Tool, TextView>()
@@ -171,7 +185,9 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         stopPlayback()
         editor.clearListeners()
         toolButtons.clear()
+        topBars.clear()
         paletteKey = 0
+        contextKey = ""
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val cv = CanvasView(this, editor).also { it.host = this }
         val tl = TimelineView(this, editor).also { it.host = this }
@@ -179,6 +195,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         timeline = tl
         val root = if (landscape) buildLandscape(cv, tl) else buildPortrait(cv, tl)
         tl.visibility = if (timelineVisible) View.VISIBLE else View.GONE
+        topBars.forEach { it.visibility = if (fullscreen) View.GONE else View.VISIBLE }
         setContentView(root)
         editor.addListener { refreshUi() }
         refreshUi()
@@ -186,8 +203,12 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
 
     private fun buildPortrait(cv: CanvasView, tl: TimelineView): View {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
-        root.addView(toolBar(false), LinearLayout.LayoutParams(MATCH, WRAP))
-        root.addView(optionsBar(false), LinearLayout.LayoutParams(MATCH, WRAP))
+        val tb = toolBar(false)
+        val ob = optionsBar(false)
+        topBars.add(tb); topBars.add(ob)
+        root.addView(tb, LinearLayout.LayoutParams(MATCH, WRAP))
+        root.addView(ob, LinearLayout.LayoutParams(MATCH, WRAP))
+        root.addView(contextBarView(), LinearLayout.LayoutParams(MATCH, WRAP))
         root.addView(cv, LinearLayout.LayoutParams(MATCH, 0, 1f))
         root.addView(actionBar(), LinearLayout.LayoutParams(MATCH, WRAP))
         root.addView(tl, LinearLayout.LayoutParams(MATCH, px(150)))
@@ -196,14 +217,118 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
 
     private fun buildLandscape(cv: CanvasView, tl: TimelineView): View {
         val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(BG) }
-        root.addView(toolBar(true), LinearLayout.LayoutParams(WRAP, MATCH))
+        val tb = toolBar(true)
+        topBars.add(tb)
+        root.addView(tb, LinearLayout.LayoutParams(WRAP, MATCH))
         val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        center.addView(contextBarView(), LinearLayout.LayoutParams(MATCH, WRAP))
         center.addView(cv, LinearLayout.LayoutParams(MATCH, 0, 1f))
         center.addView(actionBar(), LinearLayout.LayoutParams(MATCH, WRAP))
         center.addView(tl, LinearLayout.LayoutParams(MATCH, px(120)))
         root.addView(center, LinearLayout.LayoutParams(0, MATCH, 1f))
-        root.addView(optionsBar(true), LinearLayout.LayoutParams(px(160), MATCH))
+        val ob = optionsBar(true)
+        topBars.add(ob)
+        root.addView(ob, LinearLayout.LayoutParams(px(160), MATCH))
         return root
+    }
+
+    private fun contextBarView(): View {
+        val ll = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(px(3), px(2), px(3), px(2))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        contextBar = ll
+        return HorizontalScrollView(this).apply {
+            addView(ll)
+            setBackgroundColor(0xFF17181D.toInt())
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+            contextScroll = this
+        }
+    }
+
+    /** Options propres à l'outil actif (sélection, styles, remplissage, pivot…). */
+    private fun refreshContext() {
+        val key = "${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
+            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}"
+        if (key == contextKey) return
+        contextKey = key
+        val bar = contextBar ?: return
+        bar.removeAllViews()
+        fun add(label: String, hint: String? = null, onClick: () -> Unit) = bar.addView(btn(label, 11.5f, hint, onClick = onClick).apply { minHeight = px(34) }, margins(1))
+        fun selM(block: (Matrix, RectF) -> Unit) {
+            val b = editor.selectionBounds() ?: return
+            editor.checkpoint()
+            val m = Matrix()
+            block(m, b)
+            editor.transformSelection(m)
+        }
+        when (editor.tool) {
+            Tool.SELECT -> {
+                add("Tout") { editor.selectAll() }
+                if (editor.hasSelection()) {
+                    add("Copier") { toast("${editor.copySelection()} élément(s) copié(s)") }
+                    add("Couper") { editor.cutSelection() }
+                    add("Dupliquer") { editor.duplicateSelection() }
+                    add("🗑 Suppr.") { editor.deleteSelection() }
+                    add("↔ Miroir") { selM { m, b -> m.setScale(-1f, 1f, b.centerX(), b.centerY()) } }
+                    add("↕ Miroir") { selM { m, b -> m.setScale(1f, -1f, b.centerX(), b.centerY()) } }
+                    add("⟳ 90°") { selM { m, b -> m.setRotate(90f, b.centerX(), b.centerY()) } }
+                    add("⤒ Devant") { editor.orderSelection(true) }
+                    add("⤓ Derrière") { editor.orderSelection(false) }
+                    add("🎨 Couleur trait") { editor.styleSelection(color = editor.color or (0xFF shl 24)) }
+                    add("🪣 Remplir") { editor.styleSelection(fill = editor.color or (0xFF shl 24)) }
+                    add("Sans remplissage") { editor.styleSelection(removeFill = true) }
+                    add("Épaisseur ${editor.brushSize.roundToInt()}") { editor.styleSelection(width = editor.brushSize) }
+                    add("🖌 Style") { dialogs.showBrushStyle() }
+                    add("Désélectionner") { editor.clearSelection(); editor.notifyChanged() }
+                }
+                if (editor.clipboard.isNotEmpty()) add("Coller (${editor.clipboard.size})") { if (!editor.paste()) notEditable() }
+            }
+            Tool.BRUSH, Tool.LINE, Tool.RECT, Tool.ELLIPSE, Tool.POLYLINE -> {
+                add("🖌 ${editor.brushStyle.label}", "Style du trait") { dialogs.showBrushStyle() }
+                if (editor.tool == Tool.POLYLINE) {
+                    add("✓ Terminer") { if (canvasView?.finishPolyline() != true) toast("Posez au moins deux points") }
+                }
+            }
+            Tool.FILL -> {
+                add("🪣 ${editor.fillType.label}") { dialogs.showFillOptions() }
+                if (editor.fillType != com.pixelpro.anim.model.FillType.SOLID) add("Couleur 2") {
+                    dialogs.pickColor("Couleur 2 du dégradé", editor.color2, true) { editor.color2 = it; refreshUi() }
+                }
+                add("Fermer les trous : ${editor.fillGap.roundToInt()} px") { dialogs.showFillOptions() }
+            }
+            Tool.BONE -> {
+                add(if (editor.boneAnimate) "Mode : 🎬 Animer" else "Mode : ＋ Créer", "Créer des os ou les animer") {
+                    editor.boneAnimate = !editor.boneAnimate
+                    editor.notifyChanged()
+                    toast(if (editor.boneAnimate) "Faites pivoter un os : la clé d'os est posée sur l'image courante" else "Tracez un os ; partez du bout d'un os pour l'enchaîner")
+                }
+                add("◆ Clé d'os") { if (!editor.setBoneKey()) toast("Aucun os sur ce calque") }
+                add("◇ Clé d'os") { if (!editor.deleteBoneKey()) toast("Pas de clé d'os sur cette image") }
+                add("🗑 Tous les os") { if (!editor.clearBones()) toast("Aucun os sur ce calque") }
+            }
+            Tool.TEXT -> add("Touchez la scène pour écrire · ${com.pixelpro.anim.model.Fonts.NAMES[editor.textFont]}") {}
+            Tool.TRANSFORM -> {
+                if (editor.layer?.type != LayerType.CAMERA) {
+                    add(if (editor.pivotMode) "Mode : ✛ Pivot" else "Mode : ✥ Déplacer", "Basculer entre déplacer le calque et placer son pivot") {
+                        editor.pivotMode = !editor.pivotMode
+                        editor.notifyChanged()
+                        toast(if (editor.pivotMode) "Touchez la scène pour placer le pivot (articulation)" else "Mode déplacement")
+                    }
+                }
+                add("◆ Éditer la clé…") { dialogs.showKeyEditor() }
+                add("🎥 Caméra") { cameraAction() }
+            }
+            else -> {}
+        }
+        contextScroll?.visibility = if (bar.childCount > 0 && !fullscreen) View.VISIBLE else View.GONE
+    }
+
+    private fun cameraAction() {
+        if (editor.ensureCamera()) toast("Caméra ajoutée : Transfo. pour cadrer, ◆ pour animer, profondeur des calques pour la parallaxe")
+        else toast("Calque caméra sélectionné")
     }
 
     private fun rounded(color: Int, radius: Float = 8f) = GradientDrawable().apply {
@@ -298,7 +423,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         fun swatch(c: Int) = View(this).apply {
             background = swatchDrawable(c, false)
             setOnClickListener { setColor(c) }
-            setOnLongClickListener { confirmRemoveColor(c); true }
+            setOnLongClickListener { paletteOptions(c); true }
         }
         val add = btn("＋", 14f, "Ajouter une couleur à la palette") { showColorDialog() }
         if (paletteColumns == 0) {
@@ -315,6 +440,18 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
             }
             box.addView(add, margins(2, MATCH, px(34)))
         }
+    }
+
+    private fun paletteOptions(c: Int) {
+        AlertDialog.Builder(this)
+            .setTitle(String.format("Couleur #%06X", c and 0xFFFFFF))
+            .setItems(arrayOf("🔁  Remplacer partout par la couleur active", "🗑  Retirer de la palette", "🎨  Palette partagée entre projets…")) { _, w ->
+                when (w) {
+                    0 -> toast("${editor.replaceColor(c, editor.color or (0xFF shl 24))} élément(s) recoloré(s) dans tout le projet")
+                    1 -> confirmRemoveColor(c)
+                    2 -> dialogs.showSharedPalette()
+                }
+            }.show()
     }
 
     private fun confirmRemoveColor(c: Int) {
@@ -380,12 +517,8 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         })
         add(btn("⇥ +1", 12f, "Allonger l'exposition d'une image") { if (!editor.extendExposure()) notEditable() })
         add(btn("⇤ −1", 12f, "Raccourcir l'exposition d'une image") { if (!editor.reduceExposure()) notEditable() })
-        add(btn("◆ Clé", 12f, "Poser une clé de transformation (appui long : accélération/décélération)", onLong = {
-            when (editor.toggleEase()) {
-                true -> toast("Accélération / décélération activée sur cette clé")
-                false -> toast("Mouvement linéaire sur cette clé")
-                null -> toast("Posez d'abord une clé ◆ sur cette image")
-            }
+        add(btn("◆ Clé", 12f, "Poser une clé de transformation (appui long : valeurs précises et interpolation)", onLong = {
+            dialogs.showKeyEditor()
         }) {
             if (editor.setTransformKey()) toast("Clé posée sur l'image ${editor.frame + 1}") else notEditable()
         })
@@ -396,6 +529,18 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
             editor.onion = !editor.onion
             editor.notifyChanged()
         }.also { add(it) }
+        add(btn("🚩 Repère", 12f, "Repère temporel sur cette image") { dialogs.showMarker() })
+        add(btn("🔁 Substituer", 12f, "Exposer un autre dessin du calque (bibliothèque de dessins)") { dialogs.showSubstitution() })
+        add(btn("👄 Lip-sync", 12f, "Synchronisation labiale : bouches A à X") { dialogs.showLipSync() })
+        add(btn("⏱ Séquence", 12f, "Répéter, inverser, accélérer, décaler une plage d'images") { dialogs.showSequenceOps() })
+        add(btn("🎥 Caméra", 12f, "Caméra virtuelle : cadrage, zoom, travelling, tremblement, parallaxe") { cameraAction() })
+        add(btn("✨ Particules", 12f, "Pluie, neige, étincelles, fumée, feu…") { dialogs.choosePreset() })
+        add(btn("⛶ Plein écran", 12f, "Masquer / afficher les barres d'outils") {
+            fullscreen = !fullscreen
+            topBars.forEach { it.visibility = if (fullscreen) View.GONE else View.VISIBLE }
+            contextKey = ""
+            refreshContext()
+        })
         add(btn("＋1 s", 12f, "Ajouter une seconde à la durée") {
             editor.addFrames(editor.project.fps)
             toast("Durée : ${editor.project.frameCount} images")
@@ -412,7 +557,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         }
     }
 
-    private fun refreshUi() {
+    override fun refreshUi() {
         for ((t, b) in toolButtons) {
             val sel = t == editor.tool
             b.background = rounded(if (sel) ACCENT else PANEL2)
@@ -430,9 +575,12 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
             paletteKey = key
             rebuildPalette()
         }
+        refreshContext()
     }
 
     private fun selectTool(t: Tool) {
+        if (editor.tool == Tool.POLYLINE && t != Tool.POLYLINE) canvasView?.finishPolyline()
+        if (t != Tool.TRANSFORM) editor.pivotMode = false
         editor.tool = t
         editor.notifyChanged()
         toast(t.hint)
@@ -461,7 +609,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         override fun run() {
             if (!editor.playing) return
             val n = editor.frame + 1
-            editor.setFrame(if (n >= editor.project.frameCount) 0 else n)
+            if (n >= editor.project.frameCount) { editor.setFrame(0); startAudio() } else editor.setFrame(n)
             handler.postDelayed(this, 1000L / editor.project.fps.coerceAtLeast(1))
         }
     }
@@ -477,13 +625,47 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         }
         editor.playing = true
         editor.notifyChanged()
+        startAudio()
         handler.postDelayed(tick, 1000L / editor.project.fps.coerceAtLeast(1))
+    }
+
+    private val audioStart = Runnable { runCatching { player?.start() } }
+
+    /** Lecture du son synchronisée sur l'image courante. */
+    private fun startAudio() {
+        stopAudio()
+        val clip = editor.project.audio ?: return
+        try {
+            val f = File(cacheDir, "play_" + (clip.data.length.toLong() * 31 + clip.name.hashCode()) + ".bin")
+            if (!f.exists()) {
+                cacheDir.listFiles { x -> x.name.startsWith("play_") }?.forEach { it.delete() }
+                f.writeBytes(android.util.Base64.decode(clip.data, android.util.Base64.DEFAULT))
+            }
+            val mp = android.media.MediaPlayer()
+            mp.setDataSource(f.absolutePath)
+            mp.prepare()
+            mp.setVolume(clip.volume.coerceAtMost(1f), clip.volume.coerceAtMost(1f))
+            val ms = ((editor.frame - clip.offsetFrame) * 1000L / editor.project.fps).toInt()
+            player = mp
+            if (ms >= 0) {
+                if (ms < mp.duration) { mp.seekTo(ms); mp.start() }
+            } else handler.postDelayed(audioStart, -ms.toLong())
+        } catch (e: Exception) {
+            toast("Lecture du son impossible : ${e.message}")
+        }
+    }
+
+    private fun stopAudio() {
+        handler.removeCallbacks(audioStart)
+        player?.let { runCatching { it.stop() }; it.release() }
+        player = null
     }
 
     override fun stopPlayback() {
         if (!editor.playing) return
         editor.playing = false
         handler.removeCallbacks(tick)
+        stopAudio()
         editor.notifyChanged()
     }
 
@@ -503,6 +685,10 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
 
     override fun onLayerLongPress(index: Int) = showLayerDialog(index)
 
+    override fun onTextRequest(localX: Float, localY: Float, editIndex: Int) = dialogs.showText(localX, localY, editIndex)
+
+    override fun onAudioLongPress() = dialogs.showAudio { pickAudio() }
+
     // ------------------------------------------------------------------ Menus et dialogues
 
     private fun showMenu() {
@@ -513,11 +699,16 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
             "💾  Enregistrer sous…",
             "⚙️  Paramètres du projet…",
             "🖼  Importer une image (référence / rotoscopie)…",
-            "🎬  Exporter en vidéo MP4…",
+            "🔊  Son : importer / régler (voix, musique)…",
+            "📚  Bibliothèque : éléments et poses…",
+            "🎬  Exporter en vidéo MP4 (avec le son)…",
+            "🎞  Exporter en GIF animé…",
             "🗂  Exporter en séquence PNG…",
+            "🧩  Exporter une planche de sprites (jeux)…",
             "📸  Exporter l'image courante (PNG)",
-            "🧅  Options d'affichage et de saisie…",
-            "🔍  Recadrer la vue",
+            "🧅  Options de saisie (pelure, stylet)…",
+            "🧭  Affichage : grille, miroir, rotation…",
+            "🎨  Palette partagée entre projets…",
             "❓  Aide et gestes",
             "ℹ️  À propos",
         )
@@ -530,13 +721,18 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
                     2 -> showSaveAs()
                     3 -> showProjectSettings()
                     4 -> pickImage()
-                    5 -> showExportVideo()
-                    6 -> showExportPng()
-                    7 -> exportCurrentFrame()
-                    8 -> showOptions()
-                    9 -> canvasView?.resetView()
-                    10 -> showHelp()
-                    11 -> showAbout()
+                    5 -> dialogs.showAudio { pickAudio() }
+                    6 -> dialogs.showLibrary()
+                    7 -> showExportVideo()
+                    8 -> showExportGif()
+                    9 -> showExportPng()
+                    10 -> exportSpriteSheet()
+                    11 -> exportCurrentFrame()
+                    12 -> showOptions()
+                    13 -> dialogs.showViewOptions { canvasView?.resetView() }
+                    14 -> dialogs.showSharedPalette()
+                    15 -> showHelp()
+                    16 -> showAbout()
                 }
             }
             .show()
@@ -690,36 +886,30 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
 
     private fun showLayerDialog(i: Int) {
         val l = editor.project.layers.getOrNull(i) ?: return
-        val items = arrayOf(
-            "✏️  Renommer",
-            "🌓  Opacité (${(l.opacity * 100).roundToInt()} %)",
-            "⧉  Dupliquer le calque",
-            "⬆️  Monter (passer devant)",
-            "⬇️  Descendre (passer derrière)",
-            if (l.locked) "🔓  Déverrouiller" else "🔒  Verrouiller",
-            "↺  Réinitialiser les transformations",
-            "🗑  Supprimer le calque",
-        )
+        val actions = ArrayList<Pair<String, () -> Unit>>()
+        actions += "⚙️  Propriétés : parent, profondeur, fusion, masque, effets…" to { dialogs.showLayerProperties(i) }
+        if (l.type == LayerType.PARTICLES) actions += "✨  Réglages des particules…" to { dialogs.showParticles(i) }
+        if (l.type == LayerType.IMAGE) actions += "🖊  Vectoriser le dessin numérisé…" to { dialogs.vectorize(i) }
+        actions += "✏️  Renommer" to { showRenameLayer(i) }
+        actions += "🌓  Opacité (${(l.opacity * 100).roundToInt()} %)" to { showLayerOpacity(i) }
+        if (l.type != LayerType.CAMERA) actions += "⧉  Dupliquer le calque" to { editor.duplicateLayer(i) }
+        if (l.type != LayerType.CAMERA) actions += "📚  Ajouter à la bibliothèque (avec son rig)…" to { dialogs.saveLayerToLibrary(i) }
+        actions += "⬆️  Monter (passer devant)" to { if (!editor.moveLayer(i, 1)) toast("Déjà au premier plan") }
+        actions += "⬇️  Descendre (passer derrière)" to { if (!editor.moveLayer(i, -1)) toast("Déjà à l'arrière-plan") }
+        actions += (if (l.locked) "🔓  Déverrouiller" else "🔒  Verrouiller") to { editor.toggleLock(i) }
+        actions += "↺  Réinitialiser les transformations" to { editor.resetTransforms(i) }
+        actions += "🗑  Supprimer le calque" to {
+            AlertDialog.Builder(this)
+                .setTitle("Supprimer « ${l.name} » ?")
+                .setPositiveButton("Supprimer") { _, _ ->
+                    if (!editor.deleteLayer(i)) toast("Il faut garder au moins un calque de dessin")
+                }
+                .setNegativeButton("Annuler", null)
+                .show()
+        }
         AlertDialog.Builder(this)
             .setTitle(l.name)
-            .setItems(items) { _, w ->
-                when (w) {
-                    0 -> showRenameLayer(i)
-                    1 -> showLayerOpacity(i)
-                    2 -> editor.duplicateLayer(i)
-                    3 -> if (!editor.moveLayer(i, 1)) toast("Déjà au premier plan")
-                    4 -> if (!editor.moveLayer(i, -1)) toast("Déjà à l'arrière-plan")
-                    5 -> editor.toggleLock(i)
-                    6 -> editor.resetTransforms(i)
-                    7 -> AlertDialog.Builder(this)
-                        .setTitle("Supprimer « ${l.name} » ?")
-                        .setPositiveButton("Supprimer") { _, _ ->
-                            if (!editor.deleteLayer(i)) toast("Il faut garder au moins un calque")
-                        }
-                        .setNegativeButton("Annuler", null)
-                        .show()
-                }
-            }
+            .setItems(actions.map { it.first }.toTypedArray()) { _, w -> actions[w].second() }
             .show()
     }
 
@@ -761,28 +951,29 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         alert(
             "Aide — prise en main",
             """
-            GESTES SUR LA ZONE DE DESSIN
-            • 1 doigt / stylet : utiliser l'outil actif
-            • 2 doigts : zoomer et déplacer la vue (Menu › Recadrer pour revenir)
-            • Outil Transformer : 1 doigt = déplacer le calque ; 2 doigts = pivoter / agrandir. Une clé ◆ est posée automatiquement sur l'image courante.
+            GESTES
+            • 1 doigt / stylet : outil actif · 2 doigts : zoom, déplacement et rotation de la vue
+            • Barre sous les outils : options de l'outil actif (style, sélection, pivot, os…)
 
-            TIMELINE (feuille d'exposition)
-            • ● début d'un dessin · ○ dessin vide · ─ dessin maintenu (exposé)
-            • ◆ clé de transformation (violet = accélération/décélération)
-            • Toucher une case : choisir l'image et le calque. Glisser sur les numéros : parcourir l'animation.
-            • 👁 afficher/masquer · 🔒 verrouiller · appui long sur le nom : options du calque.
+            OUTILS
+            ⬚ Sélection : touchez un trait ou entourez-en plusieurs ; poignées : coins = taille, rond = rotation. Copier/coller, miroir, ordre, couleur…
+            ✏️ Pinceau (styles lisse, crayon, marqueur, aérographe) · ╱ Ligne · ⌇ Polyligne · ▭ ◯ Formes · T Texte (apparition lettre par lettre)
+            🪣 Remplir : peint la zone fermée par un ou plusieurs traits (trous fermés), dégradés possibles ; toucher une zone peinte change sa couleur
+            ✥ Transfo. : déplacer / pivoter / agrandir le calque ou la caméra ; mode Pivot pour placer l'articulation ; trajectoire affichée
+            🦴 Os : créez un squelette puis animez-le (déformation du dessin)
 
-            ANIMER IMAGE PAR IMAGE
-            1. Dessinez sur l'image 1.
-            2. « ⧉ Dupliquer » (pour retoucher) ou « ＋ Vide » (pour redessiner) : passe à l'image suivante.
-            3. La pelure d'oignon 🧅 montre le dessin précédent en rouge et le suivant en vert.
-            4. « ⇥ +1 » / « ⇤ −1 » allongent ou raccourcissent la durée d'un dessin (animer « en deux » = chaque dessin tient 2 images).
+            TIMELINE
+            ● dessin · A/B… dessin substitué · ─ maintien · ◆ clé (bleu linéaire, violet lissé, rouge maintien) · 🚩 repère · 🔊 son
+            Appui long sur un calque : propriétés (parent, profondeur, fusion, masque, effets), bibliothèque, vectorisation…
 
-            ANIMER PAR CLÉS (cut-out)
-            Mettez chaque élément sur son calque, posez une clé ◆ au début, allez plus loin dans la timeline et déplacez le calque avec Transformer : le mouvement est interpolé entre les clés.
+            ANIMER
+            • Image par image : ⧉ Dupliquer / ＋ Vide, pelure d'oignon 🧅, ⇥/⇤ exposition, ⏱ Séquence (répéter, inverser, vitesse, intervalles par morphing)
+            • Cut-out : un calque par membre, parent → enfant, pivots, clés ◆ (appui long = valeurs précises et interpolation), poses en bibliothèque
+            • Parole : 🔊 importer la voix, 👄 Lip-sync (bouches A à X, manuel ou automatique), 🔁 Substituer
+            • Mise en scène : 🎥 Caméra (cadrage, zoom, tremblement) + profondeur des calques (parallaxe), ✨ Particules
 
             EXPORT
-            Menu › Exporter en vidéo MP4 (Films/PixelProAnim) ou en séquence PNG, avec fond transparent pour l'incrustation dans un logiciel de montage.
+            MP4 avec le son · GIF animé · séquence PNG (transparente) · planche de sprites + JSON · image unique
             """.trimIndent()
         )
     }
@@ -813,11 +1004,34 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         }
     }
 
+    private fun pickAudio() {
+        val i = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "audio/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent.createChooser(i, "Choisir un son (voix, musique)"), REQ_AUDIO)
+        } catch (e: ActivityNotFoundException) {
+            toast("Aucune application de fichiers audio disponible")
+        }
+    }
+
+    private fun displayName(uri: Uri): String = runCatching {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    }.getOrNull() ?: "Son"
+
     @Deprecated("API Activity classique")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
+        if (requestCode == REQ_AUDIO && resultCode == RESULT_OK && uri != null) {
+            dialogs.importAudio(uri, displayName(uri))
+            return
+        }
         if (requestCode != REQ_IMAGE || resultCode != RESULT_OK || uri == null) return
         toast("Import de l'image…")
         Thread {
@@ -925,12 +1139,32 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
                     }
                 }
                 if (!ok) throw lastErr ?: IOException("Échec de l'encodage")
+                var final = out
+                var audioNote = ""
+                snap.audio?.let { clip ->
+                    runOnUiThread { pr.text.text = "Ajout du son…" }
+                    try {
+                        val af = File(cacheDir, "export_audio.bin")
+                        af.writeBytes(android.util.Base64.decode(clip.data, android.util.Base64.DEFAULT))
+                        val withAudio = File(cacheDir, "export_av.mp4")
+                        AudioTools.muxWithVideo(
+                            out, af, withAudio, clip.offsetFrame * 1_000_000L / snap.fps,
+                            snap.frameCount * 1_000_000L / snap.fps, clip.volume,
+                        )
+                        af.delete()
+                        final = withAudio
+                        audioNote = "\nSon intégré ✅"
+                    } catch (e: Exception) {
+                        audioNote = "\n⚠️ Son non intégré (${e.message}) : vidéo muette exportée."
+                    }
+                }
                 runOnUiThread { pr.text.text = "Enregistrement dans la galerie…" }
-                val saved = MediaSaver.saveVideo(this, out, stamp(snap.name) + ".mp4")
+                val saved = MediaSaver.saveVideo(this, final, stamp(snap.name) + ".mp4")
                 out.delete()
+                final.delete()
                 runOnUiThread {
                     pr.dialog.dismiss()
-                    showResult("Vidéo exportée ✅", "Enregistrée dans : ${saved.location}", saved.uri, "video/mp4")
+                    showResult("Vidéo exportée ✅", "Enregistrée dans : ${saved.location}$audioNote", saved.uri, "video/mp4")
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -980,6 +1214,90 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
         }.start()
     }
 
+    private fun showExportGif() {
+        AlertDialog.Builder(this)
+            .setTitle("Exporter en GIF animé")
+            .setItems(arrayOf("Petit (320 px) — messageries", "Moyen (480 px)", "Grand (720 px)", "Moyen, fond transparent")) { _, i ->
+                exportGif(intArrayOf(320, 480, 720, 480)[i], transparent = i == 3)
+            }.show()
+    }
+
+    private fun exportGif(maxLong: Int, transparent: Boolean) {
+        stopPlayback()
+        saveCurrent(silent = true)
+        val snap = editor.project.deepCopy()
+        val pr = progressDialog("Export GIF…", snap.frameCount)
+        Thread {
+            try {
+                val (w, h) = dims(snap, maxLong, 2)
+                val out = File(cacheDir, "export.gif")
+                val r = Renderer()
+                var bmp: Bitmap? = null
+                val px = IntArray(w * h)
+                out.outputStream().buffered().use { os ->
+                    val g = GifEncoder(os, w, h, (100f / snap.fps).roundToInt().coerceAtLeast(2))
+                    for (f in 0 until snap.frameCount) {
+                        bmp = FrameRenderer.render(snap, f, w, h, transparent, r, bmp)
+                        bmp!!.getPixels(px, 0, w, 0, 0, w, h)
+                        g.addFrame(px, transparent)
+                        runOnUiThread { pr.bar.progress = f + 1; pr.text.text = "Image ${f + 1} / ${snap.frameCount}" }
+                    }
+                    g.finish()
+                }
+                bmp?.recycle()
+                val saved = MediaSaver.saveToPictures(this, out, stamp(snap.name) + ".gif", "image/gif")
+                out.delete()
+                runOnUiThread { pr.dialog.dismiss(); showResult("GIF exporté ✅", "Enregistré dans : ${saved.location}", saved.uri, "image/gif") }
+            } catch (e: Exception) {
+                runOnUiThread { pr.dialog.dismiss(); alert("Échec de l'export GIF", e.message ?: e.toString()) }
+            }
+        }.start()
+    }
+
+    /** Planche de sprites PNG transparente + description JSON (moteurs de jeu). */
+    private fun exportSpriteSheet() {
+        stopPlayback()
+        val snap = editor.project.deepCopy()
+        val pr = progressDialog("Planche de sprites…", snap.frameCount)
+        Thread {
+            try {
+                val n = snap.frameCount
+                val cols = kotlin.math.ceil(kotlin.math.sqrt(n.toDouble())).toInt()
+                val rowsN = (n + cols - 1) / cols
+                val (cw, ch) = dims(snap, 256, 2)
+                val sheet = Bitmap.createBitmap(cw * cols, ch * rowsN, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(sheet)
+                val r = Renderer()
+                var bmp: Bitmap? = null
+                val frames = org.json.JSONArray()
+                for (f in 0 until n) {
+                    bmp = FrameRenderer.render(snap, f, cw, ch, transparent = true, r = r, reuse = bmp)
+                    val x = (f % cols) * cw
+                    val y = (f / cols) * ch
+                    canvas.drawBitmap(bmp!!, x.toFloat(), y.toFloat(), null)
+                    frames.put(org.json.JSONObject().put("index", f).put("x", x).put("y", y).put("w", cw).put("h", ch))
+                    runOnUiThread { pr.bar.progress = f + 1 }
+                }
+                bmp?.recycle()
+                val base = stamp(snap.name) + "_sprites"
+                val saved = MediaSaver.savePng(this, sheet, "", "$base.png")
+                sheet.recycle()
+                val meta = org.json.JSONObject().put("image", "$base.png").put("fps", snap.fps).put("frameWidth", cw)
+                    .put("frameHeight", ch).put("columns", cols).put("rows", rowsN).put("frames", frames)
+                val jf = File(cacheDir, "$base.json")
+                jf.writeText(meta.toString(2))
+                val savedJson = MediaSaver.saveDownload(this, jf, "$base.json")
+                jf.delete()
+                runOnUiThread {
+                    pr.dialog.dismiss()
+                    showResult("Planche exportée ✅", "Image : ${saved.location}\nDescription : ${savedJson.location}\n$n images de ${cw}×${ch} px, $cols colonnes.", saved.uri, "image/png")
+                }
+            } catch (e: Exception) {
+                runOnUiThread { pr.dialog.dismiss(); alert("Échec de l'export", e.message ?: e.toString()) }
+            }
+        }.start()
+    }
+
     private fun exportCurrentFrame() {
         val snap = editor.project.deepCopy()
         val frame = editor.frame
@@ -998,6 +1316,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host {
     companion object {
         const val EXTRA_FILE = "project_file"
         private const val REQ_IMAGE = 41
+        private const val REQ_AUDIO = 42
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val BG = 0xFF121318.toInt()

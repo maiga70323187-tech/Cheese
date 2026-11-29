@@ -216,6 +216,31 @@ object MediaSaver {
         return Saved(null, dir.absolutePath)
     }
 
+    /** Copie un fichier image déjà encodé (GIF…) dans Images/PixelProAnim. */
+    fun saveToPictures(ctx: Context, src: File, displayName: String, mime: String): Saved {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/" + FOLDER)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val cr = ctx.contentResolver
+            val uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("Impossible de créer l'image dans la galerie")
+            cr.openOutputStream(uri)?.use { o -> src.inputStream().use { it.copyTo(o) } } ?: throw IOException("Écriture impossible")
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            cr.update(uri, values, null, null)
+            return Saved(uri, "Images/$FOLDER/$displayName")
+        }
+        val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_PICTURES), FOLDER).apply { mkdirs() }
+        val f = File(dir, displayName)
+        src.copyTo(f, overwrite = true)
+        MediaScannerConnection.scanFile(ctx, arrayOf(f.absolutePath), null, null)
+        return Saved(null, f.absolutePath)
+    }
+
     /** Copie un fichier dans Téléchargements/PixelProAnim (sauvegarde ou partage d'un projet .ppa). */
     fun saveDownload(ctx: Context, src: File, displayName: String): Saved {
         if (Build.VERSION.SDK_INT >= 29) {

@@ -4,13 +4,17 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Region
 import android.view.MotionEvent
 import android.view.View
 import com.pixelpro.anim.editor.Editor
 import com.pixelpro.anim.editor.Tool
+import com.pixelpro.anim.engine.RegionFill
 import com.pixelpro.anim.engine.Renderer
 import com.pixelpro.anim.model.Layer
 import com.pixelpro.anim.model.LayerType
@@ -18,10 +22,12 @@ import com.pixelpro.anim.model.ShapeKind
 import com.pixelpro.anim.model.Stroke
 import com.pixelpro.anim.model.Transform
 import com.pixelpro.anim.util.FloatList
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor")
 class CanvasView(context: Context, private val editor: Editor) : View(context) {
@@ -30,6 +36,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         fun toast(msg: String)
         fun onColorPicked(color: Int)
         fun stopPlayback()
+        /** Demande de saisie de texte (editIndex = -1 pour un nouveau texte). */
+        fun onTextRequest(localX: Float, localY: Float, editIndex: Int) {}
     }
 
     var host: Host? = null
@@ -43,20 +51,26 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private val tmpPts = FloatArray(2)
     private var fitted = false
     private var fittedFor = ""
+    private var mirrored = false
     private var cache: Bitmap? = null
     private var cacheDirty = true
 
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = 0x55FFFFFF; strokeWidth = density
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x55FFFFFF; strokeWidth = density }
+    private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = ACCENT; strokeWidth = 1.5f * density }
+    private val pivotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF4FC3F7.toInt(); strokeWidth = 2f * density }
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x5500BCD4; strokeWidth = density }
+    private val safePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0x88FF5252.toInt(); strokeWidth = density
+        pathEffect = DashPathEffect(floatArrayOf(8 * density, 6 * density), 0f)
     }
-    private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = 0xFFF5A623.toInt(); strokeWidth = 1.5f * density
+    private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = ACCENT; strokeWidth = 1.5f * density
+        pathEffect = DashPathEffect(floatArrayOf(6 * density, 4 * density), 0f)
     }
-    private val pivotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = 0xFF4FC3F7.toInt(); strokeWidth = 2f * density
-    }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = ACCENT }
 
     private enum class Mode { NONE, TOOL, VIEW, TRANSFORM2, PAN1, IGNORE }
+    private enum class SelOp { NONE, LASSO, MOVE, ROTATE, SCALE }
 
     private var mode = Mode.NONE
     private var downTime = 0L
@@ -64,6 +78,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private var downY = 0f
     private var lastX = 0f
     private var lastY = 0f
+    private var moved = false
 
     private val pts = FloatList()
     private val prs = FloatList()
@@ -78,6 +93,35 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private var cursorY = -1f
     private var baseT: Transform? = null
 
+    // Polyligne en cours (coordonnées locales)
+    private val poly = FloatList()
+
+    // Sélection
+    private var selOp = SelOp.NONE
+    private val lasso = FloatList()
+    private var selBase: List<Stroke> = emptyList()
+    private var selCenterX = 0f
+    private var selCenterY = 0f
+    private var selDownLX = 0f
+    private var selDownLY = 0f
+
+    // Os
+    private var boneIdx = -1
+    private var boneBase = FloatArray(0)
+    private var boneJX = 0f
+    private var boneJY = 0f
+    private var boneA0 = 0f
+    private var boneParent = -1
+    private var boneSX = 0f
+    private var boneSY = 0f
+    private var boneEX = Float.NaN
+    private var boneEY = Float.NaN
+    private val bonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = 0xCC7E57C2.toInt() }
+    private val pathPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0xAA4FC3F7.toInt(); strokeWidth = 1.5f * density
+        pathEffect = DashPathEffect(floatArrayOf(5 * density, 4 * density), 0f)
+    }
+
     private val startM = Matrix()
     private var startDist = 1f
     private var startAngle = 0f
@@ -85,12 +129,22 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private var startMidY = 0f
 
     init {
-        editor.addListener { cacheDirty = true; invalidate() }
+        editor.addListener {
+            cacheDirty = true
+            if (editor.mirrorView != mirrored) applyMirror()
+            invalidate()
+        }
     }
 
     fun resetView() {
         fitted = false
         invalidate()
+    }
+
+    private fun applyMirror() {
+        mirrored = editor.mirrorView
+        viewM.postScale(-1f, 1f, width / 2f, height / 2f)
+        cacheDirty = true
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -104,10 +158,14 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         val s = min((width - 2 * pad) / p.width, (height - 2 * pad) / p.height).coerceAtLeast(0.01f)
         viewM.setScale(s, s)
         viewM.postTranslate((width - p.width * s) / 2f, (height - p.height * s) / 2f)
+        mirrored = false
+        if (editor.mirrorView) applyMirror()
         fitted = true
         fittedFor = "${p.width}x${p.height}"
         cacheDirty = true
     }
+
+    // ------------------------------------------------------------------ Dessin de la vue
 
     override fun onDraw(c: Canvas) {
         if (width == 0 || height == 0) return
@@ -119,36 +177,211 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             cache = bmp
             cacheDirty = true
         }
-        if (cacheDirty) {
-            renderCache(bmp)
-            cacheDirty = false
-        }
+        if (cacheDirty) { renderCache(bmp); cacheDirty = false }
         c.drawBitmap(bmp, 0f, 0f, null)
 
+        val layer = editor.layer
         live?.let { s ->
             c.save()
             c.concat(viewM)
             c.clipRect(0f, 0f, p.width.toFloat(), p.height.toFloat())
-            editor.layer?.let { p.layerMatrix(it, editor.frame, tmpM); c.concat(tmpM) }
+            layer?.let { p.layerMatrix(it, editor.frame, tmpM); c.concat(tmpM) }
             renderer.drawStroke(c, s, null, 1f)
             c.restore()
         }
+        if (editor.showGrid) drawGrid(c)
         if (editor.tool == Tool.ERASER && cursorX >= 0f) {
             c.drawCircle(cursorX, cursorY, eraserRadiusLocal() * viewM.mapRadius(1f), cursorPaint)
         }
-        if (editor.tool == Tool.TRANSFORM) editor.layer?.let { drawPivot(c, it) }
+        if (editor.tool == Tool.TRANSFORM && layer != null) { drawMotionPath(c, layer); drawPivot(c, layer) }
+        if (editor.tool == Tool.BONE && layer != null) drawBones(c, layer)
+        if (editor.tool == Tool.SELECT) drawSelection(c)
+        if (editor.tool == Tool.POLYLINE && poly.size >= 2) drawPolyHint(c)
+    }
+
+    private fun drawGrid(c: Canvas) {
+        val p = editor.project
+        val w = p.width.toFloat(); val h = p.height.toFloat()
+        c.save()
+        c.concat(viewM)
+        val k = 1f / viewM.mapRadius(1f)
+        gridPaint.strokeWidth = density * k
+        for (i in 1..2) {
+            c.drawLine(w * i / 3f, 0f, w * i / 3f, h, gridPaint)
+            c.drawLine(0f, h * i / 3f, w, h * i / 3f, gridPaint)
+        }
+        c.drawLine(w / 2 - 20 * k * density, h / 2, w / 2 + 20 * k * density, h / 2, gridPaint)
+        c.drawLine(w / 2, h / 2 - 20 * k * density, w / 2, h / 2 + 20 * k * density, gridPaint)
+        safePaint.strokeWidth = density * k
+        c.drawRect(w * 0.05f, h * 0.05f, w * 0.95f, h * 0.95f, safePaint)
+        c.drawRect(w * 0.1f, h * 0.1f, w * 0.9f, h * 0.9f, safePaint)
+        c.restore()
+    }
+
+    /** Matrice espace parent du calque → vue (pivot, déplacement de clés). */
+    private fun parentToView(l: Layer, out: Matrix): Matrix {
+        val p = editor.project
+        val parent = p.layerById(l.parentId)
+        if (parent != null) p.worldMatrix(parent, editor.frame, out) else out.reset()
+        if (l.type != LayerType.CAMERA) out.postConcat(p.cameraMatrix(editor.frame, l.depth, Matrix()))
+        out.postConcat(viewM)
+        return out
+    }
+
+    private fun pivotOf(l: Layer): FloatArray {
+        val t = l.transformAt(editor.frame)
+        val p = editor.project
+        return floatArrayOf((l.pivotX ?: p.width / 2f) + t.tx, (l.pivotY ?: p.height / 2f) + t.ty)
     }
 
     private fun drawPivot(c: Canvas, l: Layer) {
-        val p = editor.project
-        p.layerMatrix(l, editor.frame, tmpM)
-        tmpM.postConcat(viewM)
-        val pt = floatArrayOf(p.width / 2f, p.height / 2f)
-        tmpM.mapPoints(pt)
+        val pt = pivotOf(l)
+        parentToView(l, tmpM).mapPoints(pt)
         val r = 10 * density
+        pivotPaint.color = if (editor.pivotMode) ACCENT else 0xFF4FC3F7.toInt()
         c.drawCircle(pt[0], pt[1], r, pivotPaint)
         c.drawLine(pt[0] - r * 1.8f, pt[1], pt[0] + r * 1.8f, pt[1], pivotPaint)
         c.drawLine(pt[0], pt[1] - r * 1.8f, pt[0], pt[1] + r * 1.8f, pivotPaint)
+    }
+
+    /** Trajectoire du pivot du calque sur toute la durée (trajectoire de mouvement). */
+    private fun drawMotionPath(c: Canvas, l: Layer) {
+        if (l.transforms.size < 2 || l.type == LayerType.CAMERA) return
+        val p = editor.project
+        val n = min(p.frameCount, 600)
+        val m = Matrix()
+        val path = Path()
+        val piv = floatArrayOf(l.pivotX ?: p.width / 2f, l.pivotY ?: p.height / 2f)
+        for (f in 0 until n) {
+            val q = piv.copyOf()
+            p.layerMatrix(l, f, m)
+            m.postConcat(viewM)
+            m.mapPoints(q)
+            if (f == 0) path.moveTo(q[0], q[1]) else path.lineTo(q[0], q[1])
+            if (l.transforms.containsKey(f)) c.drawCircle(q[0], q[1], 4 * density, handlePaint)
+        }
+        c.drawPath(path, pathPaint)
+    }
+
+    private fun deformerFor(l: Layer) = com.pixelpro.anim.engine.BoneDeformer(l.bones, l.boneAnglesAt(editor.frame))
+
+    private fun drawBones(c: Canvas, l: Layer) {
+        val m = localToView()
+        val def = deformerFor(l)
+        for (i in l.bones.indices) {
+            val q = def.posed(i)
+            m.mapPoints(q)
+            bonePaint.strokeWidth = (if (i == boneIdx) 9f else 6f) * density
+            bonePaint.color = if (i == boneIdx) ACCENT else 0xCC7E57C2.toInt()
+            c.drawLine(q[0], q[1], q[2], q[3], bonePaint)
+            c.drawCircle(q[0], q[1], 6 * density, handlePaint)
+        }
+        if (!boneEX.isNaN()) {
+            val q = floatArrayOf(boneSX, boneSY, boneEX, boneEY)
+            m.mapPoints(q)
+            bonePaint.strokeWidth = 6f * density
+            bonePaint.color = ACCENT
+            c.drawLine(q[0], q[1], q[2], q[3], bonePaint)
+        }
+    }
+
+    private fun boneDown(l: Layer, x: Float, y: Float) {
+        val lp = local(x, y)
+        val tol = 22 * density / viewM.mapRadius(1f)
+        boneIdx = -1
+        if (editor.boneAnimate) {
+            if (l.bones.isEmpty()) { host?.toast("Créez d'abord des os (mode Créer)"); return }
+            val def = deformerFor(l)
+            var best = Float.MAX_VALUE
+            for (i in l.bones.indices) {
+                val q = def.posed(i)
+                val d = com.pixelpro.anim.model.distToSegment(lp[0], lp[1], q[0], q[1], q[2], q[3])
+                if (d < best) { best = d; boneIdx = i }
+            }
+            if (best > tol * 2) { boneIdx = -1; return }
+            editor.checkpoint()
+            val q = def.posed(boneIdx)
+            boneJX = q[0]; boneJY = q[1]
+            boneA0 = Math.toDegrees(atan2((lp[1] - boneJY).toDouble(), (lp[0] - boneJX).toDouble())).toFloat()
+            boneBase = l.boneAnglesAt(editor.frame)
+        } else {
+            boneParent = l.bones.indices.firstOrNull { hypot(l.bones[it].tipX - lp[0], l.bones[it].tipY - lp[1]) < tol } ?: -1
+            if (boneParent >= 0) { boneSX = l.bones[boneParent].tipX; boneSY = l.bones[boneParent].tipY } else { boneSX = lp[0]; boneSY = lp[1] }
+            boneEX = boneSX; boneEY = boneSY
+        }
+    }
+
+    private fun boneMove(l: Layer, x: Float, y: Float) {
+        val lp = local(x, y)
+        if (editor.boneAnimate) {
+            if (boneIdx < 0) return
+            val a = Math.toDegrees(atan2((lp[1] - boneJY).toDouble(), (lp[0] - boneJX).toDouble())).toFloat()
+            val angles = boneBase.copyOf()
+            angles[boneIdx] = boneBase[boneIdx] + norm(a - boneA0)
+            l.boneKeys[editor.frame] = angles
+            editor.notifyChanged()
+        } else {
+            boneEX = lp[0]; boneEY = lp[1]
+        }
+    }
+
+    private fun boneUp() {
+        if (!editor.boneAnimate && !boneEX.isNaN()) {
+            val len = hypot(boneEX - boneSX, boneEY - boneSY)
+            if (len > 6f / viewM.mapRadius(1f)) {
+                val ang = Math.toDegrees(atan2((boneEY - boneSY).toDouble(), (boneEX - boneSX).toDouble())).toFloat()
+                editor.addBone(com.pixelpro.anim.model.Bone(boneParent, boneSX, boneSY, len, ang))
+            }
+        }
+        boneEX = Float.NaN; boneEY = Float.NaN
+        boneIdx = -1
+    }
+
+    private fun localToView(): Matrix {
+        val m = Matrix()
+        editor.layer?.let { editor.project.layerMatrix(it, editor.frame, m) }
+        m.postConcat(viewM)
+        return m
+    }
+
+    private fun selectionCorners(): FloatArray? {
+        val b = editor.selectionBounds() ?: return null
+        val q = floatArrayOf(b.left, b.top, b.right, b.top, b.right, b.bottom, b.left, b.bottom, b.centerX(), b.top)
+        localToView().mapPoints(q)
+        return q
+    }
+
+    private fun rotateHandle(q: FloatArray): FloatArray {
+        // Poignée de rotation : au-dessus du milieu du bord haut
+        val cx = (q[0] + q[2] + q[4] + q[6]) / 4f
+        val cy = (q[1] + q[3] + q[5] + q[7]) / 4f
+        val dx = q[8] - cx; val dy = q[9] - cy
+        val d = max(1f, hypot(dx, dy))
+        return floatArrayOf(q[8] + dx / d * 28 * density, q[9] + dy / d * 28 * density)
+    }
+
+    private fun drawSelection(c: Canvas) {
+        if (selOp == SelOp.LASSO && lasso.size >= 4) {
+            val path = Path()
+            path.moveTo(lasso[0], lasso[1])
+            var i = 2
+            while (i + 1 < lasso.size) { path.lineTo(lasso[i], lasso[i + 1]); i += 2 }
+            c.drawPath(path, selPaint)
+        }
+        val q = selectionCorners() ?: return
+        val path = Path().apply { moveTo(q[0], q[1]); lineTo(q[2], q[3]); lineTo(q[4], q[5]); lineTo(q[6], q[7]); close() }
+        c.drawPath(path, selPaint)
+        val r = 7 * density
+        for (k in 0 until 4) c.drawCircle(q[2 * k], q[2 * k + 1], r, handlePaint)
+        val rh = rotateHandle(q)
+        c.drawLine(q[8], q[9], rh[0], rh[1], selPaint)
+        c.drawCircle(rh[0], rh[1], r * 1.2f, cursorPaint)
+    }
+
+    private fun drawPolyHint(c: Canvas) {
+        val q = floatArrayOf(poly[0], poly[1])
+        localToView().mapPoints(q)
+        c.drawCircle(q[0], q[1], 9 * density, cursorPaint)
     }
 
     private fun renderCache(bmp: Bitmap) {
@@ -165,9 +398,10 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         opts.drawBackground = true
         renderer.renderFrame(cc, p, editor.frame, opts)
         cc.restore()
-        val r = RectF(0f, 0f, p.width.toFloat(), p.height.toFloat())
-        viewM.mapRect(r)
-        cc.drawRect(r, borderPaint)
+        val q = floatArrayOf(0f, 0f, p.width.toFloat(), 0f, p.width.toFloat(), p.height.toFloat(), 0f, p.height.toFloat())
+        viewM.mapPoints(q)
+        val path = Path().apply { moveTo(q[0], q[1]); lineTo(q[2], q[3]); lineTo(q[4], q[5]); lineTo(q[6], q[7]); close() }
+        cc.drawPath(path, borderPaint)
     }
 
     // ------------------------------------------------------------------ Gestes
@@ -179,6 +413,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
                 if (editor.playing) host?.stopPlayback()
                 val finger = e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
                 lastX = e.x; lastY = e.y
+                moved = false
                 if (editor.stylusOnly && finger) {
                     mode = Mode.PAN1
                 } else {
@@ -189,10 +424,10 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (e.pointerCount == 2) {
-                    if (mode == Mode.TOOL && editor.tool == Tool.TRANSFORM && baseT != null) {
+                    if (mode == Mode.TOOL && editor.tool == Tool.TRANSFORM && baseT != null && !editor.pivotMode) {
                         mode = Mode.TRANSFORM2
                         startTwo(e)
-                    } else if (mode == Mode.TOOL || mode == Mode.PAN1 || mode == Mode.NONE || mode == Mode.IGNORE) {
+                    } else if (mode != Mode.VIEW && mode != Mode.TRANSFORM2) {
                         if (mode == Mode.TOOL) {
                             if (e.eventTime - downTime < 250) toolCancel() else toolUp(lastX, lastY)
                         }
@@ -203,9 +438,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             }
             MotionEvent.ACTION_MOVE -> when (mode) {
                 Mode.TOOL -> {
-                    for (h in 0 until e.historySize) {
-                        toolMove(e.getHistoricalX(0, h), e.getHistoricalY(0, h), pressureOf(e, h))
-                    }
+                    if (hypot(e.x - downX, e.y - downY) > 10 * density) moved = true
+                    for (h in 0 until e.historySize) toolMove(e.getHistoricalX(0, h), e.getHistoricalY(0, h), pressureOf(e, h))
                     toolMove(e.x, e.y, pressureOf(e, -1))
                     lastX = e.x; lastY = e.y
                     if (editor.tool == Tool.BRUSH) updateLive()
@@ -222,6 +456,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
                 else -> {}
             }
             MotionEvent.ACTION_POINTER_UP -> {
+                if (mode == Mode.VIEW) snapViewRotation()
                 if (mode == Mode.VIEW || mode == Mode.TRANSFORM2) mode = Mode.IGNORE
             }
             MotionEvent.ACTION_UP -> {
@@ -261,40 +496,64 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private fun angle(e: MotionEvent) =
         Math.toDegrees(atan2((e.getY(1) - e.getY(0)).toDouble(), (e.getX(1) - e.getX(0)).toDouble())).toFloat()
 
+    private fun norm(a: Float): Float {
+        var d = a
+        while (d > 180f) d -= 360f
+        while (d < -180f) d += 360f
+        return d
+    }
+
+    /** Zoom, déplacement et rotation de la vue (2 doigts). */
     private fun moveView(e: MotionEvent) {
         var s = dist(e) / startDist
         val base = startM.mapRadius(1f)
         s = (base * s).coerceIn(0.03f, 40f) / base
         val mx = (e.getX(0) + e.getX(1)) / 2f
         val my = (e.getY(0) + e.getY(1)) / 2f
+        val da = norm(angle(e) - startAngle)
         viewM.set(startM)
         viewM.postScale(s, s, startMidX, startMidY)
+        if (abs(da) > 8f) viewM.postRotate(da - 8f * Math.signum(da), startMidX, startMidY)
         viewM.postTranslate(mx - startMidX, my - startMidY)
         cacheDirty = true
         invalidate()
+    }
+
+    /** Rotation de vue proche de 0/90/180/270° : alignement automatique. */
+    private fun snapViewRotation() {
+        val v = FloatArray(9).also { viewM.getValues(it) }
+        val rot = Math.toDegrees(atan2(v[Matrix.MSKEW_Y].toDouble(), v[Matrix.MSCALE_X].toDouble())).toFloat()
+        val target = (rot / 90f).roundToInt() * 90f
+        if (abs(rot - target) < 6f && rot != target) {
+            viewM.postRotate(target - rot, width / 2f, height / 2f)
+            cacheDirty = true
+            invalidate()
+        }
+    }
+
+    fun resetRotation() {
+        resetView()
     }
 
     private fun moveTransform2(e: MotionEvent) {
         val l = editor.layer ?: return
         val base = baseT ?: return
         val s = dist(e) / startDist
-        var da = angle(e) - startAngle
-        while (da > 180f) da -= 360f
-        while (da < -180f) da += 360f
+        val da = norm(angle(e) - startAngle)
         val mx = (e.getX(0) + e.getX(1)) / 2f
         val my = (e.getY(0) + e.getY(1)) / 2f
-        val v = viewVectorToStage(mx - startMidX, my - startMidY)
+        val v = viewVectorToParent(l, mx - startMidX, my - startMidY)
         l.transforms[editor.frame] = base.copy(
             tx = base.tx + v[0], ty = base.ty + v[1],
-            rotation = base.rotation + da,
+            rotation = base.rotation + da * (if (mirrored) -1f else 1f),
             sx = (base.sx * s).coerceIn(0.02f, 50f), sy = (base.sy * s).coerceIn(0.02f, 50f),
         )
         editor.notifyChanged()
     }
 
-    private fun viewVectorToStage(dx: Float, dy: Float): FloatArray {
+    private fun viewVectorToParent(l: Layer, dx: Float, dy: Float): FloatArray {
         val inv = Matrix()
-        viewM.invert(inv)
+        parentToView(l, Matrix()).invert(inv)
         val v = floatArrayOf(dx, dy)
         inv.mapVectors(v)
         return v
@@ -302,13 +561,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     // ------------------------------------------------------------------ Outils
 
-    private fun computeToLocal(): Boolean {
-        val l = editor.layer ?: return false
-        editor.project.layerMatrix(l, editor.frame, tmpM)
-        val full = Matrix(tmpM)
-        full.postConcat(viewM)
-        return full.invert(toLocal)
-    }
+    private fun computeToLocal(): Boolean = localToView().invert(toLocal)
 
     private fun local(x: Float, y: Float): FloatArray {
         tmpPts[0] = x; tmpPts[1] = y
@@ -319,6 +572,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private fun checkDrawable(l: Layer): Boolean {
         val msg = when {
             l.type == LayerType.IMAGE -> "Calque image : utilisez l'outil Transformer, ou choisissez un calque de dessin"
+            l.type == LayerType.CAMERA -> "Calque caméra : utilisez l'outil Transformer pour cadrer"
+            l.type == LayerType.PARTICLES -> "Calque de particules : réglez-le dans ses propriétés (appui long sur son nom)"
             l.locked -> "Calque verrouillé 🔒 (appui long sur son nom pour le déverrouiller)"
             !l.visible -> "Calque masqué : réaffichez-le pour dessiner"
             else -> null
@@ -329,6 +584,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     private fun strokeColor(): Int =
         (editor.color and 0x00FFFFFF) or ((editor.opacity * 255).toInt().coerceIn(1, 255) shl 24)
+
+    private fun color2(): Int = (editor.color2 and 0x00FFFFFF) or ((editor.opacity * 255).toInt().coerceIn(1, 255) shl 24)
 
     private fun eraserRadiusLocal() = max(editor.brushSize, 6f)
 
@@ -341,12 +598,18 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
                 if (l.locked) { host?.toast("Calque verrouillé 🔒"); mode = Mode.IGNORE; return }
                 editor.checkpoint()
                 baseT = l.transformAt(editor.frame)
+                if (editor.pivotMode) setPivotAt(l, x, y)
+            }
+            Tool.PICKER -> if (!computeToLocal()) mode = Mode.IGNORE
+            Tool.SELECT -> {
+                if (!checkDrawable(l) || !computeToLocal()) { mode = Mode.IGNORE; return }
+                selectDown(x, y)
+            }
+            Tool.BONE -> {
+                if (!checkDrawable(l) || !computeToLocal()) { mode = Mode.IGNORE; return }
+                boneDown(l, x, y)
             }
             else -> {
-                if (t == Tool.PICKER) {
-                    if (!computeToLocal()) { mode = Mode.IGNORE }
-                    return
-                }
                 if (!checkDrawable(l) || !computeToLocal()) { mode = Mode.IGNORE; return }
                 val lp = local(x, y)
                 when (t) {
@@ -358,14 +621,13 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
                         updateLive()
                         invalidate()
                     }
-                    Tool.LINE, Tool.RECT, Tool.ELLIPSE -> {
-                        shapeX0 = lp[0]; shapeY0 = lp[1]; live = null
-                    }
+                    Tool.LINE, Tool.RECT, Tool.ELLIPSE -> { shapeX0 = lp[0]; shapeY0 = lp[1]; live = null }
                     Tool.ERASER -> {
                         erasedOnce = false
                         cursorX = x; cursorY = y
                         eraseAt(lp[0], lp[1])
                     }
+                    Tool.POLYLINE -> updatePolyLive(lp[0], lp[1])
                     else -> {}
                 }
             }
@@ -379,25 +641,27 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
                 val k = 1f - editor.smoothing * 0.85f
                 smX += (lp[0] - smX) * k
                 smY += (lp[1] - smY) * k
-                val lx = pts[pts.size - 2]
-                val ly = pts[pts.size - 1]
-                if (hypot(smX - lx, smY - ly) < 0.6f) return
+                if (hypot(smX - pts[pts.size - 2], smY - pts[pts.size - 1]) < 0.6f) return
                 pts.add(smX); pts.add(smY); prs.add(pr)
                 if (pr != 1f) hasPressure = true
             }
             Tool.LINE, Tool.RECT, Tool.ELLIPSE -> {
                 val lp = local(x, y)
-                live = Stroke(shapeKind(), floatArrayOf(shapeX0, shapeY0, lp[0], lp[1]), null, strokeColor(), editor.brushSize)
+                live = Stroke(shapeKind(), floatArrayOf(shapeX0, shapeY0, lp[0], lp[1]), null, strokeColor(), editor.brushSize, style = editor.brushStyle)
             }
+            Tool.POLYLINE -> { val lp = local(x, y); updatePolyLive(lp[0], lp[1]) }
             Tool.ERASER -> {
                 cursorX = x; cursorY = y
                 val lp = local(x, y)
                 eraseAt(lp[0], lp[1])
             }
+            Tool.SELECT -> selectMove(x, y)
+            Tool.BONE -> editor.layer?.let { boneMove(it, x, y) }
             Tool.TRANSFORM -> {
                 val l = editor.layer ?: return
+                if (editor.pivotMode) { setPivotAt(l, x, y); return }
                 val base = baseT ?: return
-                val v = viewVectorToStage(x - downX, y - downY)
+                val v = viewVectorToParent(l, x - downX, y - downY)
                 l.transforms[editor.frame] = base.copy(tx = base.tx + v[0], ty = base.ty + v[1])
                 editor.notifyChanged()
             }
@@ -413,42 +677,40 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     private fun updateLive() {
         if (pts.size < 2) return
-        live = Stroke(
-            ShapeKind.FREEHAND, pts.toArray(), if (hasPressure) prs.toArray() else null,
-            strokeColor(), editor.brushSize
-        )
+        live = Stroke(ShapeKind.FREEHAND, pts.toArray(), if (hasPressure) prs.toArray() else null, strokeColor(), editor.brushSize, style = editor.brushStyle)
     }
 
     private fun toolUp(x: Float, y: Float) {
-        val moved = hypot(x - downX, y - downY) > 12 * density
         when (editor.tool) {
             Tool.BRUSH -> {
                 val lp = local(x, y)
-                val lx = pts[pts.size - 2]
-                val ly = pts[pts.size - 1]
-                if (hypot(lp[0] - lx, lp[1] - ly) > 0.6f) {
+                if (hypot(lp[0] - pts[pts.size - 2], lp[1] - pts[pts.size - 1]) > 0.6f) {
                     pts.add(lp[0]); pts.add(lp[1]); prs.add(prs[prs.size - 1])
                 }
                 updateLive()
                 live?.let { commit(it) }
             }
-            Tool.LINE, Tool.RECT, Tool.ELLIPSE -> {
-                live?.let { s ->
-                    if (hypot(s.points[2] - s.points[0], s.points[3] - s.points[1]) > 1.5f) commit(s)
-                }
+            Tool.LINE, Tool.RECT, Tool.ELLIPSE -> live?.let { s ->
+                if (hypot(s.points[2] - s.points[0], s.points[3] - s.points[1]) > 1.5f) commit(s)
             }
+            Tool.POLYLINE -> { val lp = local(x, y); polyTap(lp[0], lp[1], x, y) }
             Tool.FILL -> if (!moved) { val lp = local(x, y); fillAt(lp[0], lp[1]) }
             Tool.PICKER -> if (!moved) { val lp = local(x, y); pickAt(lp[0], lp[1]) }
+            Tool.TEXT -> if (!moved) { val lp = local(x, y); textAt(lp[0], lp[1]) }
+            Tool.SELECT -> selectUp(x, y)
+            Tool.BONE -> boneUp()
             Tool.TRANSFORM -> baseT = null
             Tool.ERASER -> cursorX = -1f
         }
-        live = null
+        if (editor.tool != Tool.POLYLINE) live = null
         invalidate()
     }
 
     private fun toolCancel() {
-        live = null
+        if (editor.tool != Tool.POLYLINE) live = null
         cursorX = -1f
+        selOp = SelOp.NONE
+        lasso.clear()
         if (editor.tool != Tool.TRANSFORM) baseT = null
         invalidate()
     }
@@ -459,6 +721,150 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         d.strokes.add(s)
         editor.notifyChanged()
     }
+
+    // ---- Polyligne
+
+    private fun polyStroke(extraX: Float? = null, extraY: Float? = null): Stroke? {
+        val arr = poly.toArray().let { if (extraX != null) it + floatArrayOf(extraX, extraY!!) else it }
+        if (arr.size < 4) return null
+        return Stroke(ShapeKind.POLYLINE, arr, null, strokeColor(), editor.brushSize, style = editor.brushStyle)
+    }
+
+    private fun updatePolyLive(lx: Float, ly: Float) {
+        live = if (poly.size >= 2) polyStroke(lx, ly) else null
+    }
+
+    private fun polyTap(lx: Float, ly: Float, vx: Float, vy: Float) {
+        if (poly.size >= 6) {
+            val q = floatArrayOf(poly[0], poly[1])
+            localToView().mapPoints(q)
+            if (hypot(q[0] - vx, q[1] - vy) < 16 * density) {
+                poly.add(poly[0]); poly.add(poly[1])
+                finishPolyline()
+                return
+            }
+        }
+        poly.add(lx); poly.add(ly)
+        live = polyStroke()
+        if (poly.size == 2) host?.toast("Point posé. Continuez, touchez le premier point pour fermer, ou « ✓ Terminer ».")
+    }
+
+    /** Valide la polyligne en cours (appelé aussi au changement d'outil). */
+    fun finishPolyline(): Boolean {
+        val s = polyStroke()
+        poly.clear()
+        live = null
+        if (s != null) { commit(s); return true }
+        invalidate()
+        return false
+    }
+
+    // ---- Texte
+
+    private fun textAt(lx: Float, ly: Float) {
+        val d = editor.layer?.drawingAt(editor.frame)
+        val idx = d?.strokes?.indices?.reversed()?.firstOrNull { d.strokes[it].kind == ShapeKind.TEXT && d.strokes[it].containsPoint(lx, ly) } ?: -1
+        host?.onTextRequest(lx, ly, idx)
+    }
+
+    // ---- Sélection
+
+    private fun selectDown(x: Float, y: Float) {
+        selOp = SelOp.LASSO
+        lasso.clear()
+        lasso.add(x); lasso.add(y)
+        val q = selectionCorners() ?: return
+        val rh = rotateHandle(q)
+        val b = editor.selectionBounds() ?: return
+        val lp = local(x, y)
+        selDownLX = lp[0]; selDownLY = lp[1]
+        selCenterX = b.centerX(); selCenterY = b.centerY()
+        val near = 22 * density
+        selOp = when {
+            hypot(x - rh[0], y - rh[1]) < near -> SelOp.ROTATE
+            (0 until 4).any { hypot(x - q[2 * it], y - q[2 * it + 1]) < near } -> SelOp.SCALE
+            b.contains(lp[0], lp[1]) -> SelOp.MOVE
+            else -> SelOp.LASSO
+        }
+        if (selOp != SelOp.LASSO) {
+            editor.checkpoint()
+            selBase = editor.selectedStrokes()
+        }
+    }
+
+    private fun selectMove(x: Float, y: Float) {
+        when (selOp) {
+            SelOp.LASSO -> { lasso.add(x); lasso.add(y) }
+            SelOp.MOVE, SelOp.ROTATE, SelOp.SCALE -> {
+                val lp = local(x, y)
+                val m = Matrix()
+                when (selOp) {
+                    SelOp.MOVE -> m.setTranslate(lp[0] - selDownLX, lp[1] - selDownLY)
+                    SelOp.ROTATE -> {
+                        val a0 = atan2(selDownLY - selCenterY, selDownLX - selCenterX)
+                        val a1 = atan2(lp[1] - selCenterY, lp[0] - selCenterX)
+                        m.setRotate(Math.toDegrees((a1 - a0).toDouble()).toFloat(), selCenterX, selCenterY)
+                    }
+                    else -> {
+                        val d0 = max(1f, hypot(selDownLX - selCenterX, selDownLY - selCenterY))
+                        val k = (hypot(lp[0] - selCenterX, lp[1] - selCenterY) / d0).coerceIn(0.02f, 50f)
+                        m.setScale(k, k, selCenterX, selCenterY)
+                    }
+                }
+                editor.replaceSelectedStrokes(selBase.map { it.transformed(m) })
+            }
+            SelOp.NONE -> {}
+        }
+    }
+
+    private fun selectUp(x: Float, y: Float) {
+        val d = editor.layer?.drawingAt(editor.frame)
+        if (selOp == SelOp.LASSO && d != null) {
+            if (!moved) {
+                val lp = local(x, y)
+                val idx = d.strokes.indices.reversed().firstOrNull { d.strokes[it].hitTest(lp[0], lp[1], 8f / viewM.mapRadius(1f)) }
+                if (idx != null) editor.setSelection(listOf(idx)) else { editor.clearSelection(); editor.notifyChanged() }
+            } else if (lasso.size >= 6) {
+                val path = Path()
+                val q = lasso.toArray()
+                toLocal.mapPoints(q)
+                path.moveTo(q[0], q[1])
+                var i = 2
+                while (i + 1 < q.size) { path.lineTo(q[i], q[i + 1]); i += 2 }
+                path.close()
+                val rb = RectF(); path.computeBounds(rb, true)
+                val reg = Region()
+                reg.setPath(path, Region(rb.left.toInt() - 1, rb.top.toInt() - 1, rb.right.toInt() + 1, rb.bottom.toInt() + 1))
+                val hits = d.strokes.indices.filter { i2 ->
+                    val o = d.strokes[i2].outline()
+                    val b = d.strokes[i2].bounds()
+                    reg.contains(b.centerX().roundToInt(), b.centerY().roundToInt()) ||
+                        (0 until o.size / 2).any { k -> !o[2 * k].isNaN() && reg.contains(o[2 * k].roundToInt(), o[2 * k + 1].roundToInt()) }
+                }
+                editor.setSelection(hits)
+                if (hits.isEmpty()) host?.toast("Aucun trait dans la zone entourée")
+            }
+        }
+        selOp = SelOp.NONE
+        lasso.clear()
+        selBase = emptyList()
+    }
+
+    // ---- Pivot
+
+    private fun setPivotAt(l: Layer, x: Float, y: Float) {
+        if (l.type == LayerType.CAMERA) return
+        val inv = Matrix()
+        parentToView(l, Matrix()).invert(inv)
+        val q = floatArrayOf(x, y)
+        inv.mapPoints(q)
+        val t = l.transformAt(editor.frame)
+        l.pivotX = q[0] - t.tx
+        l.pivotY = q[1] - t.ty
+        editor.notifyChanged()
+    }
+
+    // ---- Gomme, remplissage, pipette
 
     private fun eraseAt(lx: Float, ly: Float) {
         val l = editor.layer ?: return
@@ -474,20 +880,71 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             }
             i--
         }
-        if (changed) editor.notifyChanged() else invalidate()
+        if (changed) { editor.clearSelection(); editor.notifyChanged() } else invalidate()
     }
+
+    private fun applyFillStyle(s: Stroke): Stroke =
+        s.copy(fillColor = strokeColor(), fillType = editor.fillType, fillColor2 = if (editor.fillType == com.pixelpro.anim.model.FillType.SOLID) null else color2())
 
     private fun fillAt(lx: Float, ly: Float) {
         val l = editor.layer ?: return
         val d = l.drawingAt(editor.frame)
-        val idx = d?.strokes?.indices?.reversed()?.firstOrNull { d.strokes[it].containsPoint(lx, ly) }
-        if (d == null || idx == null) {
-            host?.toast("Touchez l'intérieur d'une forme fermée (rectangle, ellipse ou tracé refermé)")
+        if (d == null) { host?.toast("Dessinez d'abord des contours sur cette image"); return }
+        // 1. Zone déjà peinte : changer sa couleur
+        val region = d.strokes.indices.reversed().firstOrNull { d.strokes[it].kind == ShapeKind.REGION && d.strokes[it].containsPoint(lx, ly) }
+        if (region != null) {
+            editor.checkpoint()
+            d.strokes[region] = applyFillStyle(d.strokes[region])
+            editor.notifyChanged()
+            return
+        }
+        // 2. Forme fermée unique (rectangle, ellipse, tracé refermé)
+        val single = d.strokes.indices.reversed().firstOrNull {
+            val s = d.strokes[it]
+            s.kind != ShapeKind.TEXT && s.kind != ShapeKind.REGION && s.containsPoint(lx, ly)
+        }
+        val fillSingle = {
+            editor.checkpoint()
+            d.strokes[single!!] = applyFillStyle(d.strokes[single])
+            editor.notifyChanged()
+        }
+        if (single != null && !enclosesOtherLineAt(d.strokes, single, lx, ly)) { fillSingle(); return }
+        // 3. Zone délimitée par plusieurs traits (avec fermeture des trous)
+        val res = RegionFill.fill(d.strokes, lx, ly, editor.fillGap)
+        val pts = res.points
+        if ((pts == null || pts.isEmpty()) && single != null) { fillSingle(); return }
+        if (pts == null || pts.isEmpty()) {
+            host?.toast(
+                when (res.failure) {
+                    RegionFill.Failure.ON_LINE -> "Touchez l'intérieur de la zone, pas le trait"
+                    else -> "Zone non fermée : refermez le contour ou augmentez « Fermer les trous »"
+                }
+            )
             return
         }
         editor.checkpoint()
-        d.strokes[idx] = d.strokes[idx].withFill(strokeColor())
+        val st = Stroke(ShapeKind.REGION, pts, null, 0, 0f, strokeColor())
+        d.strokes.add(0, applyFillStyle(st))
+        editor.clearSelection()
         editor.notifyChanged()
+    }
+
+    /** Une autre ligne traverse-t-elle la forme près du point ? (alors on peint la zone, pas toute la forme) */
+    private fun enclosesOtherLineAt(strokes: List<Stroke>, idx: Int, x: Float, y: Float): Boolean {
+        val outer = strokes[idx]
+        return strokes.indices.any { j ->
+            j != idx && strokes[j].hasLine && strokes[j].kind != ShapeKind.TEXT &&
+                outer.bounds().contains(strokes[j].bounds().centerX(), strokes[j].bounds().centerY()) &&
+                (strokes[j].containsPoint(x, y) || lineSeparates(strokes[j], outer, x, y))
+        }
+    }
+
+    private fun lineSeparates(line: Stroke, outer: Stroke, x: Float, y: Float): Boolean {
+        // Une ligne ouverte qui coupe la forme : test simple par la boîte englobante
+        if (line.isClosable && line.kind != ShapeKind.FREEHAND) return false
+        val b = line.bounds()
+        val ob = outer.bounds()
+        return b.width() > ob.width() * 0.5f || b.height() > ob.height() * 0.5f
     }
 
     private fun pickAt(lx: Float, ly: Float) {
@@ -497,7 +954,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         if (d != null && l.type == LayerType.VECTOR) {
             for (i in d.strokes.indices.reversed()) {
                 val s = d.strokes[i]
-                if (nearLine(s, lx, ly)) { picked = s.color; break }
+                if (s.kind == ShapeKind.TEXT && s.containsPoint(lx, ly)) { picked = s.color; break }
+                if (s.hasLine && s.withFill(null).hitTest(lx, ly, 3f)) { picked = s.color; break }
                 if (s.fillColor != null && s.containsPoint(lx, ly)) { picked = s.fillColor; break }
             }
         }
@@ -505,5 +963,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         host?.onColorPicked(c)
     }
 
-    private fun nearLine(s: Stroke, x: Float, y: Float): Boolean = s.withFill(null).hitTest(x, y, 3f)
+    companion object {
+        private const val ACCENT = 0xFFF5A623.toInt()
+    }
 }

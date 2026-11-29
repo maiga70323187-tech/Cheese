@@ -3,11 +3,16 @@ package com.pixelpro.anim.model
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Region
+import android.graphics.Typeface
+import java.util.IdentityHashMap
 import java.util.TreeMap
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
@@ -16,24 +21,58 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
-/** Type de trait vectoriel. */
-enum class ShapeKind { FREEHAND, LINE, RECT, ELLIPSE }
+/** Type d'élément vectoriel. REGION = zone peinte (contours multiples séparés par NaN). */
+enum class ShapeKind { FREEHAND, LINE, RECT, ELLIPSE, POLYLINE, TEXT, REGION }
+
+/** Rendu du trait (pinceaux « texturés »). */
+enum class BrushStyle(val label: String) {
+    SMOOTH("Pinceau lisse"), PENCIL("Crayon (grain)"), MARKER("Marqueur"), AIRBRUSH("Aérographe (flou)")
+}
+
+enum class FillType(val label: String) { SOLID("Uni"), LINEAR("Dégradé linéaire"), RADIAL("Dégradé radial") }
+
+/** Polices proposées pour l'outil Texte. */
+object Fonts {
+    val NAMES = listOf("Sans", "Sans gras", "Serif", "Serif gras", "Condensée", "Mono", "Manuscrite", "Décontractée")
+    private val cache = HashMap<Int, Typeface>()
+    fun typeface(i: Int): Typeface = cache.getOrPut(i) {
+        when (i) {
+            1 -> Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            2 -> Typeface.SERIF
+            3 -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            4 -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+            5 -> Typeface.MONOSPACE
+            6 -> Typeface.create("cursive", Typeface.NORMAL)
+            7 -> Typeface.create("casual", Typeface.NORMAL)
+            else -> Typeface.SANS_SERIF
+        }
+    }
+}
 
 /**
- * Trait vectoriel immuable (coordonnées locales au calque, en pixels de scène).
- * Le trait (ligne) et le remplissage sont séparés, comme dans les logiciels d'animation 2D pro :
- * on peut remplir une forme fermée sans toucher à son contour.
+ * Élément vectoriel immuable (coordonnées locales au calque).
+ * Trait (color/width/style) et remplissage (fillColor, dégradé) sont séparés.
  */
 class Stroke(
     val kind: ShapeKind,
-    /** Paires x,y. Pour LINE / RECT / ELLIPSE : point de départ puis point d'arrivée. */
     val points: FloatArray,
-    /** Pression par point (main levée uniquement), ou null pour une largeur constante. */
     val pressures: FloatArray?,
     val color: Int,
     val width: Float,
     val fillColor: Int? = null,
+    val style: BrushStyle = BrushStyle.SMOOTH,
+    /** TEXT : contenu (lignes séparées par \n). */
+    val text: String? = null,
+    /** TEXT : index de police. */
+    val font: Int = 0,
+    /** TEXT : angle en degrés. */
+    val angle: Float = 0f,
+    /** TEXT : apparition lettre par lettre (caractères / seconde, 0 = tout de suite). */
+    val reveal: Float = 0f,
+    val fillType: FillType = FillType.SOLID,
+    val fillColor2: Int? = null,
 ) {
     val pointCount: Int get() = points.size / 2
 
@@ -42,15 +81,28 @@ class Stroke(
     @Volatile private var boundsCache: RectF? = null
     @Volatile private var outlineCache: FloatArray? = null
 
-    fun withFill(c: Int?) = Stroke(kind, points, pressures, color, width, c)
+    fun copy(
+        kind: ShapeKind = this.kind, points: FloatArray = this.points, pressures: FloatArray? = this.pressures,
+        color: Int = this.color, width: Float = this.width, fillColor: Int? = this.fillColor,
+        style: BrushStyle = this.style, text: String? = this.text, font: Int = this.font, angle: Float = this.angle,
+        reveal: Float = this.reveal, fillType: FillType = this.fillType, fillColor2: Int? = this.fillColor2,
+    ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2)
+
+    fun withFill(c: Int?) = copy(fillColor = c)
 
     val isClosable: Boolean
-        get() = kind == ShapeKind.RECT || kind == ShapeKind.ELLIPSE ||
-            (kind == ShapeKind.FREEHAND && pointCount >= 3)
+        get() = kind == ShapeKind.RECT || kind == ShapeKind.ELLIPSE || kind == ShapeKind.REGION ||
+            ((kind == ShapeKind.FREEHAND || kind == ShapeKind.POLYLINE) && pointCount >= 3)
+
+    /** Ce type d'élément dessine-t-il un contour ? */
+    val hasLine: Boolean get() = kind != ShapeKind.REGION && kind != ShapeKind.TEXT
 
     fun path(): Path = pathCache ?: buildPath().also { pathCache = it }
 
-    fun fillPath(): Path = fillPathCache ?: Path(path()).apply { close() }.also { fillPathCache = it }
+    fun fillPath(): Path = fillPathCache ?: Path(path()).apply {
+        if (kind == ShapeKind.REGION) fillType = Path.FillType.EVEN_ODD
+        close()
+    }.also { fillPathCache = it }
 
     private fun buildPath(): Path {
         val p = Path()
@@ -60,99 +112,172 @@ class Stroke(
                 val n = pointCount
                 if (n == 0) return p
                 p.moveTo(pts[0], pts[1])
-                if (n == 1) {
-                    p.lineTo(pts[0] + 0.01f, pts[1])
-                    return p
-                }
+                if (n == 1) { p.lineTo(pts[0] + 0.01f, pts[1]); return p }
                 for (i in 1 until n - 1) {
-                    val x = pts[2 * i]
-                    val y = pts[2 * i + 1]
-                    val nx = pts[2 * i + 2]
-                    val ny = pts[2 * i + 3]
-                    p.quadTo(x, y, (x + nx) / 2f, (y + ny) / 2f)
+                    val x = pts[2 * i]; val y = pts[2 * i + 1]
+                    p.quadTo(x, y, (x + pts[2 * i + 2]) / 2f, (y + pts[2 * i + 3]) / 2f)
                 }
                 p.lineTo(pts[2 * n - 2], pts[2 * n - 1])
             }
-            ShapeKind.LINE -> {
-                p.moveTo(pts[0], pts[1]); p.lineTo(pts[2], pts[3])
+            ShapeKind.LINE -> { p.moveTo(pts[0], pts[1]); p.lineTo(pts[2], pts[3]) }
+            ShapeKind.POLYLINE -> {
+                if (pts.size >= 2) {
+                    p.moveTo(pts[0], pts[1])
+                    var i = 2
+                    while (i + 1 < pts.size) { p.lineTo(pts[i], pts[i + 1]); i += 2 }
+                    if (pointCount >= 3 && pts[0] == pts[pts.size - 2] && pts[1] == pts[pts.size - 1]) p.close()
+                }
             }
-            ShapeKind.RECT -> p.addRect(
-                min(pts[0], pts[2]), min(pts[1], pts[3]),
-                max(pts[0], pts[2]), max(pts[1], pts[3]), Path.Direction.CW
-            )
-            ShapeKind.ELLIPSE -> p.addOval(
-                RectF(
-                    min(pts[0], pts[2]), min(pts[1], pts[3]),
-                    max(pts[0], pts[2]), max(pts[1], pts[3])
-                ), Path.Direction.CW
-            )
+            ShapeKind.REGION -> {
+                var start = true
+                var i = 0
+                while (i + 1 < pts.size) {
+                    val x = pts[i]; val y = pts[i + 1]
+                    if (x.isNaN()) { p.close(); start = true } else if (start) { p.moveTo(x, y); start = false } else p.lineTo(x, y)
+                    i += 2
+                }
+                p.close()
+                p.fillType = Path.FillType.EVEN_ODD
+            }
+            ShapeKind.RECT -> p.addRect(rectOf(), Path.Direction.CW)
+            ShapeKind.ELLIPSE -> p.addOval(rectOf(), Path.Direction.CW)
+            ShapeKind.TEXT -> p.addRect(textBounds(), Path.Direction.CW)
         }
         return p
     }
 
-    /** Polyligne approximant le contour, pour les tests de contact (gomme, pipette). */
+    private fun rectOf() = RectF(min(points[0], points[2]), min(points[1], points[3]), max(points[0], points[2]), max(points[1], points[3]))
+
+    /** Lignes de texte et métriques (police = width). */
+    fun textLines(): List<String> = (text ?: "").split('\n')
+
+    fun textPaint(): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Fonts.typeface(font)
+        textSize = max(1f, width)
+    }
+
+    /** Boîte du texte non pivoté, ancrée en (points[0], points[1]) = coin haut-gauche. */
+    fun textBoxUnrotated(): RectF {
+        val tp = textPaint()
+        val lines = textLines()
+        val w = lines.maxOfOrNull { tp.measureText(it) } ?: 0f
+        val h = lines.size * tp.fontSpacing
+        return RectF(points[0], points[1], points[0] + max(w, width * 0.5f), points[1] + h)
+    }
+
+    private fun textBounds(): RectF {
+        val r = textBoxUnrotated()
+        if (angle == 0f) return r
+        val m = Matrix().apply { setRotate(angle, points[0], points[1]) }
+        m.mapRect(r)
+        return r
+    }
+
     fun outline(): FloatArray = outlineCache ?: computeOutline().also { outlineCache = it }
 
     private fun computeOutline(): FloatArray = when (kind) {
-        ShapeKind.FREEHAND, ShapeKind.LINE -> points
+        ShapeKind.FREEHAND, ShapeKind.LINE, ShapeKind.POLYLINE -> points
+        ShapeKind.REGION -> points.filter { !it.isNaN() }.toFloatArray()
         ShapeKind.RECT -> {
-            val l = min(points[0], points[2]); val t = min(points[1], points[3])
-            val r = max(points[0], points[2]); val b = max(points[1], points[3])
-            floatArrayOf(l, t, r, t, r, b, l, b, l, t)
+            val r = rectOf()
+            floatArrayOf(r.left, r.top, r.right, r.top, r.right, r.bottom, r.left, r.bottom, r.left, r.top)
         }
         ShapeKind.ELLIPSE -> {
-            val cx = (points[0] + points[2]) / 2f; val cy = (points[1] + points[3]) / 2f
-            val rx = kotlin.math.abs(points[2] - points[0]) / 2f
-            val ry = kotlin.math.abs(points[3] - points[1]) / 2f
+            val r = rectOf()
             FloatArray(66) { i ->
                 val a = 2.0 * PI * (i / 2) / 32.0
-                if (i % 2 == 0) (cx + rx * cos(a)).toFloat() else (cy + ry * sin(a)).toFloat()
+                if (i % 2 == 0) (r.centerX() + r.width() / 2 * cos(a)).toFloat() else (r.centerY() + r.height() / 2 * sin(a)).toFloat()
             }
+        }
+        ShapeKind.TEXT -> {
+            val r = textBoxUnrotated()
+            val o = floatArrayOf(r.left, r.top, r.right, r.top, r.right, r.bottom, r.left, r.bottom, r.left, r.top)
+            if (angle != 0f) Matrix().apply { setRotate(angle, points[0], points[1]) }.mapPoints(o)
+            o
         }
     }
 
     fun bounds(): RectF = boundsCache ?: run {
         val o = outline()
-        var l = Float.MAX_VALUE; var t = Float.MAX_VALUE
-        var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
+        var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
         var i = 0
         while (i + 1 < o.size) {
             l = min(l, o[i]); r = max(r, o[i]); t = min(t, o[i + 1]); b = max(b, o[i + 1]); i += 2
         }
         if (l > r) { l = 0f; r = 0f; t = 0f; b = 0f }
-        val m = width * 0.75f + 1f
+        val m = if (kind == ShapeKind.TEXT || kind == ShapeKind.REGION) 1f else width * 0.75f + 1f
         RectF(l - m, t - m, r + m, b + m)
     }.also { boundsCache = it }
 
-    /** Vrai si le point (x,y) touche le trait à une distance r près (ou l'intérieur s'il est rempli). */
     fun hitTest(x: Float, y: Float, r: Float): Boolean {
         val b = bounds()
         if (x < b.left - r || x > b.right + r || y < b.top - r || y > b.bottom + r) return false
+        if (kind == ShapeKind.TEXT || kind == ShapeKind.REGION) return containsPoint(x, y) || nearOutline(x, y, r + 2f)
+        if (nearOutline(x, y, r + width / 2f)) return true
+        return fillColor != null && containsPoint(x, y)
+    }
+
+    private fun nearOutline(x: Float, y: Float, lim: Float): Boolean {
         val o = outline()
-        val lim = r + width / 2f
         if (o.size == 2) return hypot(x - o[0], y - o[1]) <= lim
         var i = 0
         while (i + 3 < o.size) {
             if (distToSegment(x, y, o[i], o[i + 1], o[i + 2], o[i + 3]) <= lim) return true
             i += 2
         }
-        return fillColor != null && containsPoint(x, y)
+        return false
     }
 
-    /** Vrai si le point est à l'intérieur de la forme fermée (fermeture automatique à main levée). */
     fun containsPoint(x: Float, y: Float): Boolean {
-        if (!isClosable) return false
+        if (!isClosable && kind != ShapeKind.TEXT) return false
+        if (kind == ShapeKind.TEXT) {
+            val inv = Matrix().apply { setRotate(-angle, points[0], points[1]) }
+            val p = floatArrayOf(x, y); inv.mapPoints(p)
+            return textBoxUnrotated().contains(p[0], p[1])
+        }
         val fp = fillPath()
         val rb = RectF()
         fp.computeBounds(rb, true)
         if (!rb.contains(x, y)) return false
-        val clip = Region(
-            floor(rb.left).toInt() - 1, floor(rb.top).toInt() - 1,
-            ceil(rb.right).toInt() + 1, ceil(rb.bottom).toInt() + 1
-        )
+        val clip = Region(floor(rb.left).toInt() - 1, floor(rb.top).toInt() - 1, ceil(rb.right).toInt() + 1, ceil(rb.bottom).toInt() + 1)
         val reg = Region()
         reg.setPath(fp, clip)
         return reg.contains(x.roundToInt(), y.roundToInt())
+    }
+
+    /** Applique une matrice (sélection : déplacer, pivoter, redimensionner, retourner). */
+    fun transformed(m: Matrix): Stroke {
+        val v = FloatArray(9).also { m.getValues(it) }
+        val det = v[Matrix.MSCALE_X] * v[Matrix.MSCALE_Y] - v[Matrix.MSKEW_X] * v[Matrix.MSKEW_Y]
+        val k = sqrt(abs(det)).coerceAtLeast(0.01f)
+        val axisAligned = abs(v[Matrix.MSKEW_X]) < 1e-4f && abs(v[Matrix.MSKEW_Y]) < 1e-4f
+        return when {
+            kind == ShapeKind.TEXT -> {
+                val p = points.copyOf(); m.mapPoints(p)
+                val rot = Math.toDegrees(kotlin.math.atan2(v[Matrix.MSKEW_Y].toDouble(), v[Matrix.MSCALE_X].toDouble())).toFloat()
+                copy(points = p, width = width * k, angle = angle + rot)
+            }
+            (kind == ShapeKind.RECT || kind == ShapeKind.ELLIPSE) && !axisAligned -> {
+                // Une forme pivotée devient une polyligne fermée
+                val o = if (kind == ShapeKind.ELLIPSE) FloatArray(130) { i ->
+                    val r = rectOf(); val a = 2.0 * PI * (i / 2) / 64.0
+                    if (i % 2 == 0) (r.centerX() + r.width() / 2 * cos(a)).toFloat() else (r.centerY() + r.height() / 2 * sin(a)).toFloat()
+                } else outline().copyOf()
+                m.mapPoints(o)
+                copy(kind = ShapeKind.POLYLINE, points = o, width = width * k)
+            }
+            else -> {
+                val p = points.copyOf()
+                if (kind == ShapeKind.REGION) {
+                    var i = 0
+                    while (i + 1 < p.size) {
+                        if (!p[i].isNaN()) { val q = floatArrayOf(p[i], p[i + 1]); m.mapPoints(q); p[i] = q[0]; p[i + 1] = q[1] }
+                        i += 2
+                    }
+                } else m.mapPoints(p)
+                copy(points = p, width = if (kind == ShapeKind.REGION) width else width * k)
+            }
+        }
     }
 }
 
@@ -164,9 +289,30 @@ fun distToSegment(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Flo
     return hypot(px - (ax + t * dx), py - (ay + t * dy))
 }
 
-/** Un dessin = une liste de traits. Il est « exposé » (maintenu) jusqu'au dessin suivant du calque. */
-class Drawing(val strokes: MutableList<Stroke> = mutableListOf()) {
-    fun copy() = Drawing(strokes.toMutableList())
+/**
+ * Dessin nommé. Une même instance peut être exposée sur plusieurs images d'un calque :
+ * c'est la substitution de dessins (modifier « A » modifie toutes ses expositions).
+ */
+class Drawing(var name: String = "", val strokes: MutableList<Stroke> = mutableListOf()) {
+    constructor(strokes: MutableList<Stroke>) : this("", strokes)
+    fun copy(newName: String = name) = Drawing(newName, strokes.toMutableList())
+}
+
+/** Interpolation vers la clé suivante. */
+enum class Interp(val label: String) {
+    LINEAR("Linéaire"),
+    EASE("Lissée (accélère puis ralentit)"),
+    EASE_IN("Accélération progressive"),
+    EASE_OUT("Décélération progressive"),
+    HOLD("Maintien (saut à la clé suivante)");
+
+    fun apply(t: Float): Float = when (this) {
+        LINEAR -> t
+        EASE -> t * t * (3f - 2f * t)
+        EASE_IN -> t * t
+        EASE_OUT -> 1f - (1f - t) * (1f - t)
+        HOLD -> 0f
+    }
 }
 
 /** Valeur d'une clé de transformation (équivalent fonctionnel d'un « peg »). */
@@ -176,41 +322,151 @@ data class Transform(
     val rotation: Float = 0f,
     val sx: Float = 1f,
     val sy: Float = 1f,
-    /** Accélération / décélération (ease in-out) vers la clé suivante. */
-    val ease: Boolean = false,
+    val alpha: Float = 1f,
+    /** Tremblement (amplitude en pixels de scène). */
+    val shake: Float = 0f,
+    val interp: Interp = Interp.LINEAR,
 ) {
     companion object {
         val IDENTITY = Transform()
         fun lerp(a: Transform, b: Transform, t: Float) = Transform(
-            a.tx + (b.tx - a.tx) * t,
-            a.ty + (b.ty - a.ty) * t,
-            a.rotation + (b.rotation - a.rotation) * t,
-            a.sx + (b.sx - a.sx) * t,
-            a.sy + (b.sy - a.sy) * t,
-            a.ease,
+            a.tx + (b.tx - a.tx) * t, a.ty + (b.ty - a.ty) * t, a.rotation + (b.rotation - a.rotation) * t,
+            a.sx + (b.sx - a.sx) * t, a.sy + (b.sy - a.sy) * t, a.alpha + (b.alpha - a.alpha) * t,
+            a.shake + (b.shake - a.shake) * t, a.interp,
         )
     }
 }
 
-enum class LayerType { VECTOR, IMAGE }
+enum class LayerType { VECTOR, IMAGE, CAMERA, PARTICLES }
 
-class Layer(var name: String, val type: LayerType = LayerType.VECTOR) {
+/**
+ * Os de déformation (coordonnées locales du calque, pose de repos).
+ * parent = index de l'os parent dans la liste (-1 = racine). angle en degrés.
+ */
+data class Bone(val parent: Int, val x: Float, val y: Float, val length: Float, val angle: Float) {
+    val tipX: Float get() = x + length * cos(Math.toRadians(angle.toDouble())).toFloat()
+    val tipY: Float get() = y + length * sin(Math.toRadians(angle.toDouble())).toFloat()
+}
+
+enum class BlendMode(val label: String) {
+    NORMAL("Normal"), MULTIPLY("Produit"), SCREEN("Superposition claire (écran)"), OVERLAY("Incrustation"),
+    DARKEN("Assombrir"), LIGHTEN("Éclaircir"), ADD("Addition (lumière)")
+}
+
+/** Effets d'un calque (non destructifs). */
+data class LayerEffects(
+    val blur: Float = 0f,
+    val glow: Float = 0f,
+    val glowColor: Int = 0xFFFFE082.toInt(),
+    val shadow: Float = 0f,
+    val shadowColor: Int = 0x99000000.toInt(),
+    val hue: Float = 0f,
+    val saturation: Float = 1f,
+    val brightness: Float = 0f,
+    val contrast: Float = 1f,
+) {
+    val hasColorAdjust get() = hue != 0f || saturation != 1f || brightness != 0f || contrast != 1f
+    val isEmpty get() = blur == 0f && glow == 0f && shadow == 0f && !hasColorAdjust
+}
+
+enum class ParticlePreset(val label: String) {
+    RAIN("Pluie"), SNOW("Neige"), SPARKS("Étincelles"), DUST("Poussière"), BUBBLES("Bulles"),
+    CONFETTI("Confettis"), SMOKE("Fumée"), FIRE("Flammes")
+}
+
+data class ParticleSettings(
+    val preset: ParticlePreset = ParticlePreset.RAIN,
+    /** Particules par seconde. */
+    val rate: Float = 80f,
+    /** Vitesse (px/s). */
+    val speed: Float = 900f,
+    /** Direction en degrés (0 = droite, 90 = bas). */
+    val angle: Float = 100f,
+    /** Dispersion angulaire (degrés). */
+    val spread: Float = 6f,
+    /** Gravité (px/s²) vers le bas. */
+    val gravity: Float = 200f,
+    /** Vent (px/s²) horizontal. */
+    val wind: Float = 0f,
+    val size: Float = 3f,
+    /** Durée de vie (s). */
+    val life: Float = 2f,
+    val color: Int = 0xCCB3E5FC.toInt(),
+    val seed: Int = 7,
+) {
+    companion object {
+        fun of(p: ParticlePreset): ParticleSettings = when (p) {
+            ParticlePreset.RAIN -> ParticleSettings(p, 120f, 1400f, 100f, 4f, 300f, 0f, 2.5f, 1.4f, 0xAA90CAF9.toInt())
+            ParticlePreset.SNOW -> ParticleSettings(p, 40f, 120f, 90f, 25f, 10f, 15f, 6f, 9f, 0xEEFFFFFF.toInt())
+            ParticlePreset.SPARKS -> ParticleSettings(p, 90f, 650f, -90f, 70f, 900f, 0f, 3f, 1.1f, 0xFFFFC107.toInt())
+            ParticlePreset.DUST -> ParticleSettings(p, 25f, 40f, -90f, 180f, -5f, 8f, 5f, 4f, 0x66BCAAA4.toInt())
+            ParticlePreset.BUBBLES -> ParticleSettings(p, 10f, 160f, -90f, 20f, -40f, 0f, 14f, 6f, 0xCC81D4FA.toInt())
+            ParticlePreset.CONFETTI -> ParticleSettings(p, 60f, 500f, -90f, 50f, 600f, 0f, 9f, 3f, 0xFFE91E63.toInt())
+            ParticlePreset.SMOKE -> ParticleSettings(p, 18f, 90f, -90f, 25f, -20f, 20f, 40f, 4f, 0x55757575)
+            ParticlePreset.FIRE -> ParticleSettings(p, 70f, 220f, -90f, 25f, -150f, 0f, 22f, 0.9f, 0xCCFF7043.toInt())
+        }
+    }
+}
+
+class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: String = newId()) {
     var visible = true
     var opacity = 1f
     var locked = false
 
-    /** Clé = image de début d'exposition du dessin. */
-    var drawings = TreeMap<Int, Drawing>()
+    /** Calque parent (hiérarchie de pegs : bras → avant-bras → main). */
+    var parentId: String? = null
+    /** Pivot en coordonnées de scène (null = centre de la scène). */
+    var pivotX: Float? = null
+    var pivotY: Float? = null
+    /** Profondeur pour la parallaxe caméra (1 = normal, 0 = fixe, < 1 = lointain). */
+    var depth = 1f
+    var blend = BlendMode.NORMAL
+    /** Masque : ce calque n'apparaît que sur le contenu du calque du dessous. */
+    var clip = false
+    var effects = LayerEffects()
+    var particles: ParticleSettings? = null
 
-    /** Clés de transformation interpolées. */
+    /** Image de début d'exposition → dessin (instances partageables). */
+    var drawings = TreeMap<Int, Drawing>()
     var transforms = TreeMap<Int, Transform>()
 
-    /** Calque image (référence / rotoscopie). */
     var image: Bitmap? = null
     var imageData: String? = null
 
+    /** Squelette de déformation et clés d'angles (une valeur par os, en degrés, relative au repos). */
+    var bones: MutableList<Bone> = mutableListOf()
+    var boneKeys = TreeMap<Int, FloatArray>()
+
+    fun boneAnglesAt(frame: Int): FloatArray {
+        val n = bones.size
+        if (boneKeys.isEmpty() || n == 0) return FloatArray(n)
+        val a = boneKeys.floorEntry(frame)
+        val b = boneKeys.ceilingEntry(frame)
+        fun pad(v: FloatArray) = FloatArray(n) { v.getOrElse(it) { 0f } }
+        if (a == null) return pad(b!!.value)
+        if (b == null || a.key == b.key) return pad(a.value)
+        val t = (frame - a.key).toFloat() / (b.key - a.key)
+        val va = pad(a.value); val vb = pad(b.value)
+        return FloatArray(n) { va[it] + (vb[it] - va[it]) * t }
+    }
+
     fun keyAt(frame: Int): Int? = drawings.floorKey(frame)
     fun drawingAt(frame: Int): Drawing? = drawings.floorEntry(frame)?.value
+
+    /** Dessins distincts du calque (bibliothèque de substitution), dans l'ordre d'apparition. */
+    fun pool(): List<Drawing> {
+        val seen = IdentityHashMap<Drawing, Boolean>()
+        val out = ArrayList<Drawing>()
+        for (d in drawings.values) if (seen.put(d, true) == null) out.add(d)
+        return out
+    }
+
+    fun nextDrawingName(): String {
+        val names = pool().map { it.name }.toSet()
+        var n = 1
+        while ("$n" in names) n++
+        return "$n"
+    }
 
     fun transformAt(frame: Int): Transform {
         if (transforms.isEmpty()) return Transform.IDENTITY
@@ -218,23 +474,56 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR) {
         val b = transforms.ceilingEntry(frame)
         if (a == null) return b!!.value
         if (b == null || a.key == b.key) return a.value
-        var t = (frame - a.key).toFloat() / (b.key - a.key).toFloat()
-        if (a.value.ease) t = t * t * (3f - 2f * t)
-        return Transform.lerp(a.value, b.value, t).copy(ease = a.value.ease)
+        val t = a.value.interp.apply((frame - a.key).toFloat() / (b.key - a.key).toFloat())
+        return Transform.lerp(a.value, b.value, t)
     }
 
-    fun deepCopy(): Layer {
-        val l = Layer(name, type)
-        l.visible = visible
-        l.opacity = opacity
-        l.locked = locked
+    /** Copie profonde ; les dessins partagés le restent dans la copie. */
+    fun deepCopy(keepId: Boolean = true): Layer {
+        val l = Layer(name, type, if (keepId) id else newId())
+        l.visible = visible; l.opacity = opacity; l.locked = locked
+        l.parentId = parentId; l.pivotX = pivotX; l.pivotY = pivotY; l.depth = depth
+        l.blend = blend; l.clip = clip; l.effects = effects; l.particles = particles
+        val map = IdentityHashMap<Drawing, Drawing>()
         val d = TreeMap<Int, Drawing>()
-        for ((k, v) in drawings) d[k] = v.copy()
+        for ((k, v) in drawings) d[k] = map.getOrPut(v) { v.copy() }
         l.drawings = d
         l.transforms = TreeMap(transforms)
         l.image = image
         l.imageData = imageData
+        l.bones = bones.toMutableList()
+        l.boneKeys = TreeMap<Int, FloatArray>().apply { boneKeys.forEach { (k, v) -> put(k, v.copyOf()) } }
         return l
+    }
+
+    companion object {
+        private var counter = 0
+        fun newId(): String = java.lang.Long.toString(System.nanoTime(), 36) + (counter++ % 1000)
+    }
+}
+
+/** Piste son (dialogue, musique). Données conservées dans le projet pour un fichier .ppa autonome. */
+class AudioClip(
+    var name: String,
+    var mime: String,
+    var data: String,
+    var durationMs: Long,
+    /** Niveau crête toutes les 10 ms (0..1), pour la forme d'onde et le lip-sync automatique. */
+    var peaks: FloatArray,
+    var offsetFrame: Int = 0,
+    var volume: Float = 1f,
+) {
+    /** Niveau moyen sur la durée d'une image du projet. */
+    fun levelAtFrame(frame: Int, fps: Int): Float {
+        val t0 = (frame - offsetFrame) * 1000f / fps
+        val t1 = t0 + 1000f / fps
+        if (t1 <= 0 || peaks.isEmpty()) return 0f
+        val i0 = (t0 / 10f).toInt().coerceAtLeast(0)
+        val i1 = (t1 / 10f).toInt().coerceAtMost(peaks.size)
+        if (i0 >= i1) return 0f
+        var m = 0f
+        for (i in i0 until i1) m = max(m, peaks[i])
+        return m
     }
 }
 
@@ -248,17 +537,70 @@ class Project(
     var background: Int = Color.WHITE
     val layers = mutableListOf<Layer>()
     val palette = mutableListOf<Int>()
+    /** Repères temporels : image → libellé. */
+    var markers = TreeMap<Int, String>()
+    var audio: AudioClip? = null
 
-    /** Matrice locale → scène d'un calque à une image donnée. Pivot = centre de la scène. */
-    fun layerMatrix(layer: Layer, frame: Int, out: Matrix): Matrix {
+    fun layerById(id: String?): Layer? = if (id == null) null else layers.firstOrNull { it.id == id }
+    val camera: Layer? get() = layers.firstOrNull { it.type == LayerType.CAMERA }
+
+    private fun localMatrix(layer: Layer, frame: Int, out: Matrix, depth: Float = 1f): Matrix {
         val t = layer.transformAt(frame)
-        val cx = width / 2f
-        val cy = height / 2f
+        val px = layer.pivotX ?: (width / 2f)
+        val py = layer.pivotY ?: (height / 2f)
+        val sx = 1f + (t.sx - 1f) * depth
+        val sy = 1f + (t.sy - 1f) * depth
         out.reset()
-        out.setScale(t.sx, t.sy, cx, cy)
-        out.postRotate(t.rotation, cx, cy)
-        out.postTranslate(t.tx, t.ty)
+        out.setScale(sx, sy, px, py)
+        out.postRotate(t.rotation * depth, px, py)
+        out.postTranslate(t.tx * depth, t.ty * depth)
+        if (t.shake != 0f) {
+            out.postTranslate(t.shake * noise(frame, 1) * depth, t.shake * noise(frame, 2) * depth)
+        }
         return out
+    }
+
+    /** Matrice du calque sans caméra (hiérarchie parent → enfant). */
+    fun worldMatrix(layer: Layer, frame: Int, out: Matrix): Matrix {
+        localMatrix(layer, frame, out)
+        var p = layerById(layer.parentId)
+        var guard = 0
+        val tmp = Matrix()
+        while (p != null && p !== layer && guard++ < 32) {
+            localMatrix(p, frame, tmp)
+            out.postConcat(tmp)
+            p = layerById(p.parentId)
+        }
+        return out
+    }
+
+    /** Matrice de cadrage caméra pour une profondeur donnée (parallaxe). */
+    fun cameraMatrix(frame: Int, depth: Float, out: Matrix): Matrix {
+        out.reset()
+        val cam = camera ?: return out
+        if (!cam.visible || depth == 0f) return out
+        return localMatrix(cam, frame, out, depth)
+    }
+
+    /** Matrice locale → scène finale (hiérarchie + caméra). */
+    fun layerMatrix(layer: Layer, frame: Int, out: Matrix): Matrix {
+        worldMatrix(layer, frame, out)
+        if (layer.type != LayerType.CAMERA) {
+            val c = cameraMatrix(frame, layer.depth, Matrix())
+            out.postConcat(c)
+        }
+        return out
+    }
+
+    /** Vrai si `candidate` est `layer` ou l'un de ses descendants (évite les boucles de parenté). */
+    fun isDescendant(candidate: Layer, layer: Layer): Boolean {
+        var p: Layer? = candidate
+        var guard = 0
+        while (p != null && guard++ < 64) {
+            if (p === layer) return true
+            p = layerById(p.parentId)
+        }
+        return false
     }
 
     fun lastUsedFrame(): Int {
@@ -266,6 +608,7 @@ class Project(
         for (l in layers) {
             if (l.drawings.isNotEmpty()) m = max(m, l.drawings.lastKey())
             if (l.transforms.isNotEmpty()) m = max(m, l.transforms.lastKey())
+            if (l.boneKeys.isNotEmpty()) m = max(m, l.boneKeys.lastKey())
         }
         return m
     }
@@ -275,6 +618,8 @@ class Project(
         p.background = background
         layers.forEach { p.layers.add(it.deepCopy()) }
         p.palette.addAll(palette)
+        p.markers = TreeMap(markers)
+        p.audio = audio
         return p
     }
 
@@ -288,10 +633,21 @@ class Project(
         fun createDefault(name: String = "Sans titre", w: Int = 1920, h: Int = 1080, fps: Int = 12): Project {
             val p = Project(name, w, h, fps, 24)
             val l = Layer("Calque 1")
-            l.drawings[0] = Drawing()
+            l.drawings[0] = Drawing("1")
             p.layers.add(l)
             p.palette.addAll(DEFAULT_PALETTE)
             return p
         }
+
+        /** Bruit déterministe dans [-1, 1] (tremblement). */
+        fun noise(frame: Int, channel: Int): Float {
+            var h = frame * 374761393 + channel * 668265263
+            h = (h xor (h ushr 13)) * 1274126177
+            h = h xor (h ushr 16)
+            return ((h and 0xFFFF) / 32767.5f) - 1f
+        }
     }
 }
+
+/** Rectangle entier utilitaire (évite une dépendance aux API récentes). */
+fun RectF.toRectInt() = Rect(floor(left).toInt(), floor(top).toInt(), ceil(right).toInt(), ceil(bottom).toInt())

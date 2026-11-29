@@ -1,0 +1,626 @@
+package com.pixelpro.anim.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Color
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import com.pixelpro.anim.data.Library
+import com.pixelpro.anim.editor.Editor
+import com.pixelpro.anim.editor.Phoneme
+import com.pixelpro.anim.editor.Tool
+import com.pixelpro.anim.engine.RegionFill
+import com.pixelpro.anim.engine.Renderer
+import com.pixelpro.anim.export.AudioTools
+import com.pixelpro.anim.model.AudioClip
+import com.pixelpro.anim.model.BlendMode
+import com.pixelpro.anim.model.BrushStyle
+import com.pixelpro.anim.model.Drawing
+import com.pixelpro.anim.model.FillType
+import com.pixelpro.anim.model.Fonts
+import com.pixelpro.anim.model.Interp
+import com.pixelpro.anim.model.Layer
+import com.pixelpro.anim.model.LayerType
+import com.pixelpro.anim.model.ParticlePreset
+import com.pixelpro.anim.model.ParticleSettings
+import com.pixelpro.anim.model.ShapeKind
+import com.pixelpro.anim.model.Stroke
+import com.pixelpro.anim.model.Transform
+import java.io.File
+import java.util.TreeMap
+import kotlin.math.roundToInt
+
+/** Ce dont les dialogues ont besoin côté éditeur. */
+interface DialogHost {
+    val activity: Activity
+    val editor: Editor
+    fun toast(msg: String)
+    fun refreshUi()
+}
+
+/** Dialogues des fonctions avancées (lots 2 et 3 du cahier des charges). */
+class EditorDialogs(private val h: DialogHost) {
+    private val a: Activity get() = h.activity
+    private val e: Editor get() = h.editor
+    private val dp: Float get() = a.resources.displayMetrics.density
+    private fun px(v: Int) = (v * dp).roundToInt()
+    val library by lazy { Library(a) }
+
+    // ------------------------------------------------------------------ Briques d'interface
+
+    fun box(): Pair<ScrollView, LinearLayout> {
+        val b = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(px(22), px(6), px(22), px(6)) }
+        return ScrollView(a).apply { addView(b) } to b
+    }
+
+    fun label(t: String) = TextView(a).apply { text = t; setTextColor(ACCENT); textSize = 13f; setPadding(0, px(12), 0, px(4)) }
+
+    fun note(t: String) = TextView(a).apply { text = t; setTextColor(DIM); textSize = 11.5f; setPadding(0, px(2), 0, px(4)) }
+
+    /** Curseur entier avec affichage de la valeur (format optionnel). */
+    fun slider(label: String, min: Int, max: Int, value: Int, fmt: (Int) -> String = { "$it" }, onChange: (Int) -> Unit): View {
+        val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(4), 0, px(2)) }
+        val tv = TextView(a).apply { setTextColor(TEXT); textSize = 12f; text = "$label : ${fmt(value)}" }
+        val sb = SeekBar(a).apply {
+            this.max = max - min
+            progress = (value - min).coerceIn(0, max - min)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
+                    tv.text = "$label : ${fmt(p + min)}"
+                    if (fromUser) onChange(p + min)
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
+        box.addView(tv)
+        box.addView(sb, LinearLayout.LayoutParams(MATCH, WRAP))
+        return box
+    }
+
+    fun <T> radios(items: List<T>, selected: T, text: (T) -> String, horizontal: Boolean = false, onPick: (T) -> Unit): RadioGroup {
+        val g = RadioGroup(a).apply { orientation = if (horizontal) RadioGroup.HORIZONTAL else RadioGroup.VERTICAL }
+        items.forEachIndexed { i, it ->
+            g.addView(RadioButton(a).apply { id = 5000 + i; this.text = text(it); textSize = 13f })
+        }
+        g.check(5000 + items.indexOf(selected).coerceAtLeast(0))
+        g.setOnCheckedChangeListener { _, id -> items.getOrNull(id - 5000)?.let(onPick) }
+        return g
+    }
+
+    fun numberField(value: String, signed: Boolean = true, decimal: Boolean = true) = EditText(a).apply {
+        setSingleLine()
+        inputType = InputType.TYPE_CLASS_NUMBER or (if (signed) InputType.TYPE_NUMBER_FLAG_SIGNED else 0) or
+            (if (decimal) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0)
+        setText(value)
+    }
+
+    private fun row(vararg v: View) = LinearLayout(a).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        v.forEach { addView(it, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(px(2), px(2), px(2), px(2)) }) }
+    }
+
+    private fun button(t: String, onClick: () -> Unit) = Button(a).apply { text = t; isAllCaps = false; setOnClickListener { onClick() } }
+
+    private fun swatch(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 8 * dp; setStroke(px(1), 0x55FFFFFF) }
+
+    private fun fmtF(v: Float) = if (v == v.roundToInt().toFloat()) v.roundToInt().toString() else String.format(java.util.Locale.US, "%.2f", v)
+
+    /** Sélecteur de couleur générique (teinte, saturation, luminosité, opacité, code hexadécimal). */
+    fun pickColor(title: String, initial: Int, withAlpha: Boolean, onPick: (Int) -> Unit) {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(initial, hsv)
+        var alpha = Color.alpha(initial)
+        val (scroll, b) = box()
+        val preview = View(a)
+        b.addView(preview, LinearLayout.LayoutParams(MATCH, px(48)).apply { topMargin = px(8) })
+        val hex = EditText(a).apply { setSingleLine(); hint = "#RRGGBB" }
+        fun cur() = (Color.HSVToColor(hsv) and 0xFFFFFF) or (alpha shl 24)
+        fun upd() { preview.background = swatch(cur()) }
+        b.addView(slider("Teinte", 0, 360, hsv[0].roundToInt()) { hsv[0] = it.toFloat(); upd() })
+        b.addView(slider("Saturation", 0, 100, (hsv[1] * 100).roundToInt()) { hsv[1] = it / 100f; upd() })
+        b.addView(slider("Luminosité", 0, 100, (hsv[2] * 100).roundToInt()) { hsv[2] = it / 100f; upd() })
+        if (withAlpha) b.addView(slider("Opacité %", 0, 100, alpha * 100 / 255) { alpha = it * 255 / 100; upd() })
+        b.addView(label("Code couleur (charte graphique)"))
+        hex.setText(String.format("#%06X", initial and 0xFFFFFF))
+        b.addView(hex)
+        upd()
+        AlertDialog.Builder(a).setTitle(title).setView(scroll)
+            .setPositiveButton("OK") { _, _ ->
+                val t = hex.text.toString().trim()
+                val typed = if (Regex("#?[0-9a-fA-F]{6}").matches(t)) Color.parseColor(if (t.startsWith("#")) t else "#$t") else null
+                val c = if (typed != null && (typed and 0xFFFFFF) != (initial and 0xFFFFFF) && (cur() and 0xFFFFFF) == (initial and 0xFFFFFF)) {
+                    (typed and 0xFFFFFF) or (alpha shl 24)
+                } else cur()
+                onPick(c)
+            }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    /** Ouvre une modification en direct : annuler = revenir à l'état d'avant. */
+    private fun live(title: String, view: View, extra: ((AlertDialog.Builder) -> Unit)? = null) {
+        e.checkpoint()
+        val bld = AlertDialog.Builder(a).setTitle(title).setView(view)
+            .setPositiveButton("OK", null)
+            .setNegativeButton("Annuler") { _, _ -> e.undo() }
+            .setCancelable(false)
+        extra?.invoke(bld)
+        bld.show()
+    }
+
+    // ------------------------------------------------------------------ Texte
+
+    fun showText(lx: Float, ly: Float, editIndex: Int) {
+        val d = e.layer?.drawingAt(e.frame)
+        val existing = if (editIndex >= 0) d?.strokes?.getOrNull(editIndex) else null
+        var font = existing?.font ?: e.textFont
+        var size = existing?.width?.roundToInt() ?: e.textSize.roundToInt()
+        var reveal = existing?.reveal?.roundToInt() ?: 0
+        val (scroll, b) = box()
+        val field = EditText(a).apply {
+            setText(existing?.text ?: "")
+            hint = "Votre texte (plusieurs lignes possibles)"
+            minLines = 2
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        b.addView(field)
+        b.addView(label("Police"))
+        b.addView(radios(Fonts.NAMES.indices.toList(), font, { Fonts.NAMES[it] }) { font = it })
+        b.addView(slider("Taille (px)", 12, 400, size) { size = it })
+        b.addView(slider("Apparition lettre par lettre (car./s, 0 = immédiate)", 0, 40, reveal) { reveal = it })
+        b.addView(note("Couleur = couleur active. Animez la position, l'opacité ou l'échelle du calque avec des clés ◆ pour un titre animé."))
+        val bld = AlertDialog.Builder(a).setTitle(if (existing != null) "Modifier le texte" else "Nouveau texte").setView(scroll)
+            .setPositiveButton("OK") { _, _ ->
+                val txt = field.text.toString()
+                if (txt.isBlank()) return@setPositiveButton
+                e.textFont = font
+                e.textSize = size.toFloat()
+                e.checkpoint()
+                val dd = e.drawingForEdit() ?: return@setPositiveButton
+                val col = (e.color and 0xFFFFFF) or ((e.opacity * 255).toInt().coerceIn(1, 255) shl 24)
+                if (existing != null && editIndex in dd.strokes.indices) {
+                    dd.strokes[editIndex] = existing.copy(text = txt, font = font, width = size.toFloat(), reveal = reveal.toFloat(), color = col)
+                } else {
+                    dd.strokes.add(Stroke(ShapeKind.TEXT, floatArrayOf(lx, ly), null, col, size.toFloat(), text = txt, font = font, reveal = reveal.toFloat()))
+                }
+                e.notifyChanged()
+            }
+            .setNegativeButton("Annuler", null)
+        if (existing != null) bld.setNeutralButton("Supprimer") { _, _ ->
+            e.checkpoint(); d?.strokes?.removeAt(editIndex); e.clearSelection(); e.notifyChanged()
+        }
+        bld.show()
+    }
+
+    // ------------------------------------------------------------------ Clé de transformation
+
+    fun showKeyEditor() {
+        val l = e.layer ?: return
+        val t = l.transformAt(e.frame)
+        val (scroll, b) = box()
+        val fx = numberField(fmtF(t.tx)); val fy = numberField(fmtF(t.ty)); val fr = numberField(fmtF(t.rotation))
+        val fsx = numberField(fmtF(t.sx * 100)); val fsy = numberField(fmtF(t.sy * 100))
+        val fa = numberField(fmtF(t.alpha * 100), signed = false); val fsh = numberField(fmtF(t.shake), signed = false)
+        fun pair(l1: String, v1: View, l2: String, v2: View) {
+            b.addView(row(TextView(a).apply { text = l1; setTextColor(TEXT) }, TextView(a).apply { text = l2; setTextColor(TEXT) }))
+            b.addView(row(v1, v2))
+        }
+        b.addView(note("Valeurs de l'image ${e.frame + 1} du calque « ${l.name} ». Une clé ◆ sera posée."))
+        pair("Position X (px)", fx, "Position Y (px)", fy)
+        pair("Rotation (°)", fr, "Opacité (%)", fa)
+        pair("Échelle X (%)", fsx, "Échelle Y (%)", fsy)
+        b.addView(TextView(a).apply { text = "Tremblement (px)"; setTextColor(TEXT) })
+        b.addView(fsh)
+        var interp = l.transforms[e.frame]?.interp ?: t.interp
+        b.addView(label("Interpolation vers la clé suivante"))
+        b.addView(radios(Interp.values().toList(), interp, { it.label }) { interp = it })
+        fun f(v: EditText, d: Float) = v.text.toString().replace(',', '.').toFloatOrNull() ?: d
+        AlertDialog.Builder(a).setTitle("Clé de transformation").setView(scroll)
+            .setPositiveButton("Poser la clé") { _, _ ->
+                e.setTransformValue(Transform(
+                    f(fx, t.tx), f(fy, t.ty), f(fr, t.rotation), f(fsx, t.sx * 100) / 100f, f(fsy, t.sy * 100) / 100f,
+                    (f(fa, t.alpha * 100) / 100f).coerceIn(0f, 1f), f(fsh, t.shake).coerceAtLeast(0f), interp,
+                ))
+                h.toast("Clé posée sur l'image ${e.frame + 1}")
+            }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    // ------------------------------------------------------------------ Propriétés du calque
+
+    fun showLayerProperties(i: Int) {
+        val l = e.project.layers.getOrNull(i) ?: return
+        val (scroll, b) = box()
+        e.checkpoint()
+        val parentBtn = button("Parent : " + (e.project.layerById(l.parentId)?.name ?: "aucun")) {}
+        parentBtn.setOnClickListener {
+            val cands = e.project.layers.filter { it !== l && it.type != LayerType.CAMERA && !e.project.isDescendant(it, l) }
+            val names = (listOf("Aucun (racine)") + cands.map { it.name }).toTypedArray()
+            AlertDialog.Builder(a).setTitle("Parent de « ${l.name} »").setItems(names) { _, w ->
+                val p = if (w == 0) null else cands[w - 1]
+                l.parentId = p?.id
+                parentBtn.text = "Parent : " + (p?.name ?: "aucun")
+                e.notifyChanged()
+            }.show()
+        }
+        if (l.type != LayerType.CAMERA) {
+            b.addView(label("Hiérarchie (rig cut-out)"))
+            b.addView(parentBtn)
+            b.addView(note("L'enfant suit tous les mouvements du parent (ex. main → avant-bras → bras → corps). Réglez le pivot avec Transfo. › Pivot."))
+            b.addView(button("Remettre le pivot au centre de la scène") { l.pivotX = null; l.pivotY = null; e.notifyChanged() })
+            b.addView(label("Caméra"))
+            b.addView(slider("Profondeur (parallaxe)", 0, 200, (l.depth * 100).roundToInt(), { "$it %" }) { l.depth = it / 100f; e.notifyChanged() })
+            b.addView(note("100 % = suit la caméra ; < 100 % = lointain (bouge moins) ; 0 % = fixe (titres) ; > 100 % = premier plan."))
+            b.addView(label("Composition"))
+            b.addView(radios(BlendMode.values().toList(), l.blend, { it.label }) { l.blend = it; e.notifyChanged() })
+            b.addView(CheckBox(a).apply {
+                text = "Masque : visible seulement sur le calque du dessous"
+                isChecked = l.clip
+                setOnCheckedChangeListener { _, c -> l.clip = c; e.notifyChanged() }
+            })
+            b.addView(label("Effets"))
+            fun fx(block: (com.pixelpro.anim.model.LayerEffects) -> com.pixelpro.anim.model.LayerEffects) { l.effects = block(l.effects); e.notifyChanged() }
+            val ef = l.effects
+            b.addView(slider("Flou", 0, 60, ef.blur.roundToInt()) { v -> fx { it.copy(blur = v.toFloat()) } })
+            b.addView(slider("Lueur / halo", 0, 80, ef.glow.roundToInt()) { v -> fx { it.copy(glow = v.toFloat()) } })
+            b.addView(button("Couleur de la lueur…") { pickColor("Couleur de la lueur", l.effects.glowColor, false) { c -> fx { it.copy(glowColor = c) } } })
+            b.addView(slider("Ombre portée", 0, 60, ef.shadow.roundToInt()) { v -> fx { it.copy(shadow = v.toFloat()) } })
+            b.addView(slider("Teinte (°)", -180, 180, ef.hue.roundToInt()) { v -> fx { it.copy(hue = v.toFloat()) } })
+            b.addView(slider("Saturation", 0, 200, (ef.saturation * 100).roundToInt(), { "$it %" }) { v -> fx { it.copy(saturation = v / 100f) } })
+            b.addView(slider("Luminosité", -100, 100, (ef.brightness * 100).roundToInt()) { v -> fx { it.copy(brightness = v / 100f) } })
+            b.addView(slider("Contraste", 0, 200, (ef.contrast * 100).roundToInt(), { "$it %" }) { v -> fx { it.copy(contrast = v / 100f) } })
+            b.addView(note("Variante jour / nuit : baissez luminosité et saturation, teinte vers le bleu."))
+        } else {
+            b.addView(note("La caméra cadre toute la scène : déplacez-la avec Transfo. (1 doigt), zoomez / pivotez à 2 doigts, posez des clés ◆. Le tremblement se règle dans l'éditeur de clé."))
+        }
+        e.notifyChanged()
+        AlertDialog.Builder(a).setTitle("Propriétés : ${l.name}").setView(scroll)
+            .setPositiveButton("OK", null)
+            .setNegativeButton("Annuler") { _, _ -> e.undo() }
+            .setCancelable(false).show()
+    }
+
+    // ------------------------------------------------------------------ Particules
+
+    fun choosePreset() {
+        val presets = ParticlePreset.values()
+        AlertDialog.Builder(a).setTitle("Ajouter des particules")
+            .setItems(presets.map { it.label }.toTypedArray()) { _, w ->
+                e.addParticles(presets[w])
+                h.toast("Calque « ${presets[w].label} » ajouté — appui long sur son nom pour le régler")
+            }.show()
+    }
+
+    fun showParticles(i: Int) {
+        val l = e.project.layers.getOrNull(i) ?: return
+        var s = l.particles ?: return
+        val (scroll, b) = box()
+        fun set(n: ParticleSettings) { s = n; l.particles = n; e.notifyChanged() }
+        b.addView(label("Type"))
+        b.addView(radios(ParticlePreset.values().toList(), s.preset, { it.label }) { set(ParticleSettings.of(it)); h.toast("Valeurs par défaut de « ${it.label} » appliquées (rouvrez pour les ajuster)") })
+        b.addView(slider("Débit (particules/s)", 1, 400, s.rate.roundToInt()) { set(s.copy(rate = it.toFloat())) })
+        b.addView(slider("Vitesse (px/s)", 0, 3000, s.speed.roundToInt()) { set(s.copy(speed = it.toFloat())) })
+        b.addView(slider("Direction (°, 90 = bas)", -180, 180, s.angle.roundToInt()) { set(s.copy(angle = it.toFloat())) })
+        b.addView(slider("Dispersion (°)", 0, 180, s.spread.roundToInt()) { set(s.copy(spread = it.toFloat())) })
+        b.addView(slider("Gravité", -2000, 2000, s.gravity.roundToInt()) { set(s.copy(gravity = it.toFloat())) })
+        b.addView(slider("Vent", -1000, 1000, s.wind.roundToInt()) { set(s.copy(wind = it.toFloat())) })
+        b.addView(slider("Taille", 1, 100, s.size.roundToInt()) { set(s.copy(size = it.toFloat())) })
+        b.addView(slider("Durée de vie (×0,1 s)", 1, 150, (s.life * 10).roundToInt()) { set(s.copy(life = it / 10f)) })
+        b.addView(row(
+            button("Couleur…") { pickColor("Couleur des particules", s.color, true) { c -> set(s.copy(color = c)) } },
+            button("Varier le tirage") { set(s.copy(seed = s.seed + 1)) },
+        ))
+        b.addView(note("La simulation est recalculée à chaque image : le rendu est identique en lecture et à l'export. Déplacez l'émetteur avec Transfo."))
+        live("Particules : ${l.name}", scroll)
+    }
+
+    // ------------------------------------------------------------------ Plages d'images
+
+    fun showSequenceOps() {
+        val (scroll, b) = box()
+        val last = e.project.frameCount
+        val from = numberField("${e.frame + 1}", signed = false, decimal = false)
+        val to = numberField("${(e.frame + 6).coerceAtMost(last)}", signed = false, decimal = false)
+        b.addView(row(TextView(a).apply { text = "De l'image"; setTextColor(TEXT) }, TextView(a).apply { text = "à l'image"; setTextColor(TEXT) }))
+        b.addView(row(from, to))
+        val ops = listOf("Répéter (cycle de marche, boucle)", "Inverser l'ordre", "Changer la vitesse", "Décaler (à partir de « De »)",
+            "Intervalles automatiques (morphing) entre le dessin de « De » et celui de « À »")
+        var op = 0
+        b.addView(label("Opération"))
+        b.addView(radios(ops.indices.toList(), 0, { ops[it] }) { op = it })
+        val param = numberField("2")
+        b.addView(TextView(a).apply { text = "Paramètre : nombre de répétitions / facteur de durée (2 = 2× plus lent, 0,5 = 2× plus rapide) / décalage en images (±)"; setTextColor(DIM); textSize = 11.5f })
+        b.addView(param)
+        val all = CheckBox(a).apply { text = "Appliquer à tous les calques (non verrouillés)" }
+        b.addView(all)
+        AlertDialog.Builder(a).setTitle("Opérations sur la séquence").setView(scroll)
+            .setPositiveButton("Appliquer") { _, _ ->
+                val f0 = (from.text.toString().toIntOrNull() ?: 1) - 1
+                val f1 = (to.text.toString().toIntOrNull() ?: 1) - 1
+                val pv = param.text.toString().replace(',', '.').toFloatOrNull() ?: 1f
+                val lo = minOf(f0, f1).coerceAtLeast(0); val hi = maxOf(f0, f1).coerceAtLeast(0)
+                when (op) {
+                    0 -> { e.repeatRange(lo, hi, pv.roundToInt().coerceIn(1, 100), all.isChecked); h.toast("Plage répétée") }
+                    1 -> { e.reverseRange(lo, hi, all.isChecked); h.toast("Plage inversée") }
+                    2 -> { e.scaleRange(lo, hi, pv.coerceIn(0.1f, 10f), all.isChecked); h.toast("Vitesse modifiée") }
+                    3 -> { e.shiftFrom(lo, pv.roundToInt(), all.isChecked); h.toast("Décalage appliqué") }
+                    4 -> {
+                        val n = e.morphBetween(lo, hi)
+                        h.toast(if (n > 0) "$n intervalle(s) créé(s) — retouchez-les au besoin" else "Il faut deux dessins différents espacés d'au moins 2 images (calque actif)")
+                    }
+                }
+            }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    // ------------------------------------------------------------------ Repères
+
+    fun showMarker() {
+        val (scroll, b) = box()
+        val f = EditText(a).apply { setSingleLine(); setText(e.project.markers[e.frame] ?: ""); hint = "Ex. : Début du dialogue, Plan 2…" }
+        b.addView(note("Repère sur l'image ${e.frame + 1}. Laisser vide pour le supprimer."))
+        b.addView(f)
+        val bld = AlertDialog.Builder(a).setTitle("🚩 Repère temporel").setView(scroll)
+            .setPositiveButton("OK") { _, _ -> e.setMarker(f.text.toString()) }
+            .setNegativeButton("Annuler", null)
+        if (e.project.markers.isNotEmpty()) bld.setNeutralButton("Aller à…") { _, _ ->
+            val ks = e.project.markers.keys.toList()
+            AlertDialog.Builder(a).setTitle("Repères")
+                .setItems(ks.map { "Image ${it + 1} — ${e.project.markers[it]}" }.toTypedArray()) { _, w -> e.setFrame(ks[w]) }.show()
+        }
+        bld.show()
+    }
+
+    // ------------------------------------------------------------------ Substitution et lip-sync
+
+    fun showSubstitution() {
+        val l = e.layer ?: return
+        if (l.type != LayerType.VECTOR) { h.toast("Choisissez un calque de dessin"); return }
+        val pool = l.pool()
+        val cur = l.drawingAt(e.frame)
+        val items = pool.map { (if (it === cur) "● " else "    ") + (it.name.ifEmpty { "(sans nom)" }) + "  ·  ${it.strokes.size} élément(s)" } +
+            listOf("✎  Renommer le dessin actuel…", "＋  Nouveau dessin nommé…")
+        AlertDialog.Builder(a).setTitle("Substitution — ${l.name} (image ${e.frame + 1})")
+            .setItems(items.toTypedArray()) { _, w ->
+                when {
+                    w < pool.size -> e.exposeDrawing(pool[w])
+                    w == pool.size -> askName("Nom du dessin", cur?.name ?: "") { if (!e.renameCurrentDrawing(it)) h.toast("Aucun dessin exposé ici") }
+                    else -> askName("Nom du nouveau dessin", "") { n -> e.exposeDrawing(Drawing(n.ifBlank { l.nextDrawingName() })) }
+                }
+            }.show()
+    }
+
+    private fun askName(title: String, value: String, onOk: (String) -> Unit) {
+        val (scroll, b) = box()
+        val f = EditText(a).apply { setSingleLine(); setText(value); selectAll() }
+        b.addView(f)
+        AlertDialog.Builder(a).setTitle(title).setView(scroll)
+            .setPositiveButton("OK") { _, _ -> onOk(f.text.toString().trim()) }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    fun showLipSync() {
+        val l = e.layer ?: return
+        if (l.type != LayerType.VECTOR || l.locked) { h.toast("Choisissez le calque « bouche » (calque de dessin non verrouillé)"); return }
+        val (scroll, b) = box()
+        var step = 2
+        val status = TextView(a).apply { setTextColor(TEXT); textSize = 13f }
+        fun upd() { status.text = "Calque « ${l.name} » — image ${e.frame + 1} / ${e.project.frameCount}" }
+        upd()
+        b.addView(status)
+        b.addView(note("Chaque bouche est un dessin nommé A, B, C, D, E, F, G ou X. Dessinez-les une fois : toutes leurs expositions se mettent à jour (substitution)."))
+        b.addView(radios(listOf(1, 2), step, { "Avancer de $it image(s)" }, horizontal = true) { step = it })
+        val grid = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        Phoneme.values().toList().chunked(2).forEach { pair ->
+            grid.addView(row(*pair.map { p ->
+                button("${p.letter} — ${p.hint}") { e.lipSync(p, step); upd() }.apply { textSize = 11f }
+            }.toTypedArray()))
+        }
+        b.addView(grid)
+        b.addView(row(
+            button("◁ Image préc.") { e.setFrame(e.frame - 1); upd() },
+            button("Image suiv. ▷") { e.setFrame(e.frame + 1); upd() },
+        ))
+        if (e.project.audio != null) b.addView(button("🤖 Lip-sync automatique d'après le son") {
+            val n = e.autoLipSync()
+            upd()
+            h.toast(if (n > 0) "$n changements de bouche posés (approximation par le volume : ajustez à la main)" else "Son trop faible ou hors de la durée du projet")
+        })
+        AlertDialog.Builder(a).setTitle("👄 Synchronisation labiale").setView(scroll).setPositiveButton("Fermer", null).show()
+    }
+
+    // ------------------------------------------------------------------ Bibliothèque et poses
+
+    fun saveLayerToLibrary(i: Int) {
+        val l = e.project.layers.getOrNull(i) ?: return
+        val (scroll, b) = box()
+        val name = EditText(a).apply { setSingleLine(); setText(l.name) }
+        var cat = Library.CATEGORIES[0]
+        b.addView(label("Nom"))
+        b.addView(name)
+        b.addView(label("Catégorie"))
+        b.addView(radios(Library.CATEGORIES, cat, { it }) { cat = it })
+        val group = e.withDescendants(l)
+        if (group.size > 1) b.addView(note("Le rig complet sera enregistré (${group.size} calques : ${group.joinToString { it.name }})."))
+        AlertDialog.Builder(a).setTitle("Ajouter à la bibliothèque").setView(scroll)
+            .setPositiveButton("Enregistrer") { _, _ ->
+                runCatching { library.saveElement(name.text.toString().ifBlank { l.name }, cat, group) }
+                    .onSuccess { h.toast("Ajouté à la bibliothèque (${group.size} calque(s))") }
+                    .onFailure { h.toast("Échec : ${it.message}") }
+            }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    fun showLibrary() {
+        val items = library.list()
+        val labels = items.map { (if (it.kind == Library.Kind.POSE) "🕺 Pose · " else "📦 ${it.category} · ") + it.name }
+        AlertDialog.Builder(a).setTitle("Bibliothèque")
+            .setItems((labels + listOf("💾 Enregistrer la pose actuelle…")).toTypedArray()) { _, w ->
+                if (w == items.size) { askName("Nom de la pose", "Pose ${library.list(Library.Kind.POSE).size + 1}") { n -> library.savePose(n.ifBlank { "Pose" }, e.capturePose()); h.toast("Pose enregistrée") }; return@setItems }
+                val it = items[w]
+                runCatching {
+                    if (it.kind == Library.Kind.ELEMENT) { e.insertLayers(library.loadElement(it)); h.toast("« ${it.name} » inséré") }
+                    else { val n = e.applyPose(library.loadPose(it)); h.toast("Pose appliquée à $n calque(s) sur l'image ${e.frame + 1}") }
+                }.onFailure { err -> h.toast("Échec : ${err.message}") }
+            }
+            .setNeutralButton("Supprimer…") { _, _ ->
+                if (items.isEmpty()) return@setNeutralButton
+                AlertDialog.Builder(a).setTitle("Supprimer de la bibliothèque").setItems(labels.toTypedArray()) { _, w ->
+                    library.delete(items[w]); h.toast("Supprimé")
+                }.show()
+            }
+            .setNegativeButton("Fermer", null).show()
+        if (items.isEmpty()) h.toast("Bibliothèque vide : appui long sur un calque › « Ajouter à la bibliothèque »")
+    }
+
+    // ------------------------------------------------------------------ Outils : options
+
+    fun showBrushStyle() {
+        AlertDialog.Builder(a).setTitle("Style de pinceau")
+            .setItems(BrushStyle.values().map { (if (it == e.brushStyle) "● " else "    ") + it.label }.toTypedArray()) { _, w ->
+                e.brushStyle = BrushStyle.values()[w]
+                if (e.tool == Tool.SELECT && e.hasSelection()) e.styleSelection(style = e.brushStyle)
+                h.refreshUi()
+            }.show()
+    }
+
+    fun showFillOptions() {
+        val (scroll, b) = box()
+        b.addView(label("Remplissage"))
+        b.addView(radios(FillType.values().toList(), e.fillType, { it.label }) { e.fillType = it; h.refreshUi() })
+        b.addView(button("Couleur 2 du dégradé…") { pickColor("Couleur 2", e.color2, true) { e.color2 = it; h.refreshUi() } })
+        b.addView(slider("Fermer les trous jusqu'à (px)", 0, 40, e.fillGap.roundToInt()) { e.fillGap = it.toFloat() })
+        b.addView(note("Touchez une zone entourée par un ou plusieurs traits. Touchez une zone déjà peinte pour changer sa couleur."))
+        AlertDialog.Builder(a).setTitle("Options du pot de peinture").setView(scroll).setPositiveButton("OK", null).show()
+    }
+
+    fun showViewOptions(onReset: () -> Unit) {
+        val (scroll, b) = box()
+        b.addView(CheckBox(a).apply { text = "Grille (tiers, centre, zones de sécurité titres / action)"; isChecked = e.showGrid; setOnCheckedChangeListener { _, c -> e.showGrid = c; e.notifyChanged() } })
+        b.addView(CheckBox(a).apply { text = "Affichage miroir (vérifier les proportions)"; isChecked = e.mirrorView; setOnCheckedChangeListener { _, c -> e.mirrorView = c; e.notifyChanged() } })
+        b.addView(note("Rotation de la vue : tournez avec deux doigts (alignement automatique à 0°, 90°…)."))
+        b.addView(button("Recadrer et remettre la vue droite") { onReset() })
+        AlertDialog.Builder(a).setTitle("Affichage").setView(scroll).setPositiveButton("OK", null).show()
+    }
+
+    fun showSharedPalette() {
+        val prefs = a.getSharedPreferences("pixelpro_anim", Activity.MODE_PRIVATE)
+        AlertDialog.Builder(a).setTitle("Palette partagée entre projets")
+            .setItems(arrayOf("💾 Enregistrer la palette de ce projet comme palette partagée", "📥 Charger la palette partagée dans ce projet")) { _, w ->
+                if (w == 0) {
+                    prefs.edit().putString("shared_palette", e.project.palette.joinToString(",")).apply()
+                    h.toast("Palette partagée enregistrée (${e.project.palette.size} couleurs)")
+                } else {
+                    val s = prefs.getString("shared_palette", null)
+                    if (s.isNullOrEmpty()) { h.toast("Aucune palette partagée enregistrée"); return@setItems }
+                    e.checkpoint()
+                    e.project.palette.clear()
+                    e.project.palette.addAll(s.split(',').mapNotNull { it.toIntOrNull() })
+                    e.notifyChanged()
+                    h.toast("Palette partagée chargée")
+                }
+            }.show()
+    }
+
+    // ------------------------------------------------------------------ Vectorisation
+
+    fun vectorize(i: Int) {
+        val l = e.project.layers.getOrNull(i) ?: return
+        val bmp = l.image ?: run { h.toast("Choisissez un calque image (dessin papier photographié)"); return }
+        var thr = 110
+        val (scroll, b) = box()
+        b.addView(note("Transforme les traits sombres de la photo en zones vectorielles (couleur active), sur un nouveau calque. Photo bien éclairée, fond clair conseillé."))
+        b.addView(slider("Seuil de noir", 30, 220, thr) { thr = it })
+        AlertDialog.Builder(a).setTitle("Vectoriser le dessin numérisé").setView(scroll)
+            .setPositiveButton("Vectoriser") { _, _ ->
+                h.toast("Vectorisation…")
+                val p = e.project
+                val rect = Renderer().imageRect(bmp, p, RectF())
+                val col = e.color or (0xFF shl 24)
+                Thread {
+                    val pts = runCatching { RegionFill.vectorize(bmp, thr, rect) }.getOrNull()
+                    a.runOnUiThread {
+                        if (pts == null || pts.isEmpty()) { h.toast("Aucun trait détecté : augmentez le seuil"); return@runOnUiThread }
+                        val d = Drawing("1", mutableListOf(Stroke(ShapeKind.REGION, pts, null, 0, 0f, col)))
+                        e.addVectorLayer(l.name + " (vectorisé)", d)
+                        e.layer?.let { nl ->
+                            nl.transforms = TreeMap(l.transforms); nl.parentId = l.parentId; nl.pivotX = l.pivotX; nl.pivotY = l.pivotY
+                            nl.drawings = TreeMap<Int, Drawing>().apply { put(0, d) }
+                        }
+                        l.visible = false
+                        e.notifyChanged()
+                        h.toast("Dessin vectorisé (calque image masqué)")
+                    }
+                }.start()
+            }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    // ------------------------------------------------------------------ Son
+
+    fun showAudio(onImport: () -> Unit) {
+        val clip = e.project.audio
+        if (clip == null) { onImport(); return }
+        val (scroll, b) = box()
+        e.checkpoint()
+        b.addView(note("${clip.name} · ${clip.durationMs / 1000f} s"))
+        b.addView(slider("Décalage (images)", -e.project.fps * 20, e.project.fps * 20, clip.offsetFrame) { clip.offsetFrame = it; e.notifyChanged() })
+        b.addView(slider("Volume", 0, 200, (clip.volume * 100).roundToInt(), { "$it %" }) { clip.volume = it / 100f })
+        b.addView(row(
+            button("Remplacer…") { onImport() },
+            button("Supprimer le son") { e.project.audio = null; e.notifyChanged(); h.toast("Son retiré") },
+        ))
+        b.addView(note("Le son est lu pendant la lecture et intégré à l'export MP4. La forme d'onde s'affiche sous les calques."))
+        AlertDialog.Builder(a).setTitle("🔊 Piste son").setView(scroll)
+            .setPositiveButton("OK", null)
+            .setNegativeButton("Annuler") { _, _ -> e.undo() }
+            .setCancelable(false).show()
+    }
+
+    /** Import d'un fichier audio (thread de fond) : analyse de la forme d'onde puis ajout au projet. */
+    fun importAudio(uri: Uri, displayName: String) {
+        h.toast("Analyse du son…")
+        Thread {
+            try {
+                val bytes = a.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Fichier illisible")
+                if (bytes.size > 25 * 1024 * 1024) error("Fichier trop lourd (25 Mo maximum)")
+                val tmp = File(a.cacheDir, "audio_import")
+                tmp.writeBytes(bytes)
+                val an = AudioTools.analyze(tmp)
+                val mime = a.contentResolver.getType(uri) ?: "audio/mpeg"
+                val clip = AudioClip(displayName, mime, android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), an.durationMs, an.peaks)
+                a.runOnUiThread {
+                    e.setAudio(clip)
+                    h.toast("Son ajouté (${an.durationMs / 1000} s) — appui long sur 🔊 dans la timeline pour le régler")
+                }
+            } catch (ex: Exception) {
+                a.runOnUiThread {
+                    AlertDialog.Builder(a).setTitle("Import du son impossible").setMessage(ex.message ?: ex.toString()).setPositiveButton("OK", null).show()
+                }
+            }
+        }.start()
+    }
+
+    companion object {
+        private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+        private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+        private const val ACCENT = 0xFFF5A623.toInt()
+        private const val TEXT = 0xFFE8E8E8.toInt()
+        private const val DIM = 0xFF9AA0AA.toInt()
+    }
+}

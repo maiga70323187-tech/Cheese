@@ -2,21 +2,49 @@ package com.pixelpro.anim.editor
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.RectF
+import com.pixelpro.anim.model.AudioClip
+import com.pixelpro.anim.model.BrushStyle
 import com.pixelpro.anim.model.Drawing
+import com.pixelpro.anim.model.FillType
 import com.pixelpro.anim.model.Layer
 import com.pixelpro.anim.model.LayerType
+import com.pixelpro.anim.model.ParticlePreset
+import com.pixelpro.anim.model.ParticleSettings
 import com.pixelpro.anim.model.Project
+import com.pixelpro.anim.model.Stroke
+import com.pixelpro.anim.model.Transform
 import java.util.TreeMap
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 enum class Tool(val icon: String, val label: String, val hint: String) {
-    BRUSH("✏️", "Pinceau", "Dessin vectoriel à main levée (pression du stylet prise en charge)"),
+    SELECT("⬚", "Sélection", "Touchez un trait ou entourez-en plusieurs, puis déplacez / pivotez (poignée ronde) / redimensionnez (coin)"),
+    BRUSH("✏️", "Pinceau", "Dessin vectoriel à main levée (pression du stylet, styles crayon / marqueur / aérographe)"),
     ERASER("🧽", "Gomme", "Efface les traits touchés"),
     LINE("╱", "Ligne", "Trait droit"),
+    POLYLINE("⌇", "Polyligne", "Touchez pour poser des points ; touchez le premier point pour fermer, ou « ✓ Terminer »"),
     RECT("▭", "Rectangle", "Rectangle"),
     ELLIPSE("◯", "Ellipse", "Ellipse ou cercle"),
-    FILL("🪣", "Remplir", "Remplit l'intérieur d'une forme fermée"),
+    TEXT("T", "Texte", "Touchez pour écrire un titre ; touchez un texte existant pour le modifier"),
+    FILL("🪣", "Remplir", "Peint la zone fermée par un ou plusieurs traits (petits trous fermés automatiquement)"),
     PICKER("💧", "Pipette", "Prélève la couleur d'un trait"),
-    TRANSFORM("✥", "Transfo.", "Déplace (1 doigt) ou pivote / agrandit (2 doigts) le calque, avec clé automatique"),
+    TRANSFORM("✥", "Transfo.", "Déplace (1 doigt) ou pivote / agrandit (2 doigts) le calque ou la caméra, avec clé automatique"),
+    BONE("🦴", "Os", "Créer : tracez les os (partir du bout d'un os l'enchaîne). Animer : faites pivoter un os, la clé est posée"),
+}
+
+/** Bouches standard pour la synchronisation labiale (tableau de bouches classique). */
+enum class Phoneme(val letter: String, val hint: String) {
+    A("A", "M, B, P — bouche fermée"),
+    B("B", "Consonnes (K, S, T, D, R…) — dents serrées"),
+    C("C", "É, I — bouche entrouverte"),
+    D("D", "A — grande ouverture"),
+    E("E", "O — arrondie"),
+    F("F", "OU, U — lèvres en avant"),
+    G("G", "F, V — dents sur la lèvre"),
+    X("X", "Repos / silence"),
 }
 
 /** État de l'éditeur partagé par toutes les vues + historique d'annulation. */
@@ -30,14 +58,24 @@ class Editor(initial: Project) {
 
     var tool = Tool.BRUSH
     var color = Color.BLACK
+    var color2 = Color.WHITE
     var brushSize = 8f
     var opacity = 1f
     var smoothing = 0.45f
+    var brushStyle = BrushStyle.SMOOTH
+    var fillType = FillType.SOLID
+    var fillGap = 8f
+    var textFont = 1
+    var textSize = 96f
     var onion = true
     var onionPrev = 2
     var onionNext = 1
     var stylusOnly = false
     var playing = false
+    var pivotMode = false
+    var boneAnimate = false
+    var showGrid = false
+    var mirrorView = false
 
     private val undoStack = ArrayDeque<Project>()
     private val redoStack = ArrayDeque<Project>()
@@ -51,7 +89,6 @@ class Editor(initial: Project) {
 
     // ---------- Historique ----------
 
-    /** À appeler AVANT toute modification annulable. */
     fun checkpoint() {
         undoStack.addLast(project.deepCopy())
         while (undoStack.size > MAX_UNDO) undoStack.removeFirst()
@@ -63,6 +100,7 @@ class Editor(initial: Project) {
         redoStack.addLast(project)
         project = prev
         clampSelection()
+        clearSelection()
         notifyChanged()
         return true
     }
@@ -72,6 +110,7 @@ class Editor(initial: Project) {
         undoStack.addLast(project)
         project = next
         clampSelection()
+        clearSelection()
         notifyChanged()
         return true
     }
@@ -87,6 +126,7 @@ class Editor(initial: Project) {
         layerIndex = (p.layers.size - 1).coerceAtLeast(0)
         undoStack.clear()
         redoStack.clear()
+        clearSelection()
         notifyChanged()
     }
 
@@ -96,6 +136,7 @@ class Editor(initial: Project) {
         val nf = f.coerceIn(0, (project.frameCount - 1).coerceAtLeast(0))
         if (nf != frame) {
             frame = nf
+            clearSelection()
             notifyChanged()
         }
     }
@@ -103,6 +144,7 @@ class Editor(initial: Project) {
     fun selectLayer(i: Int) {
         if (i in project.layers.indices && i != layerIndex) {
             layerIndex = i
+            clearSelection()
             notifyChanged()
         }
     }
@@ -110,17 +152,17 @@ class Editor(initial: Project) {
     fun select(layer: Int, f: Int) {
         if (layer in project.layers.indices) layerIndex = layer
         frame = f.coerceIn(0, (project.frameCount - 1).coerceAtLeast(0))
+        clearSelection()
         notifyChanged()
     }
 
     // ---------- Dessins / exposition ----------
 
-    /** Dessin modifiable sur l'image courante ; crée une clé si rien n'est exposé. */
     fun drawingForEdit(): Drawing? {
         val l = layer ?: return null
         if (l.type != LayerType.VECTOR || l.locked) return null
         l.drawingAt(frame)?.let { return it }
-        val d = Drawing()
+        val d = Drawing(l.nextDrawingName())
         l.drawings[frame] = d
         return d
     }
@@ -130,10 +172,6 @@ class Editor(initial: Project) {
         return l.type == LayerType.VECTOR && !l.locked
     }
 
-    /**
-     * Nouveau dessin (vierge ou copie du dessin exposé). Si un dessin commence déjà sur l'image
-     * courante, il est créé sur l'image suivante (flux « image par image »).
-     */
     fun newDrawing(duplicate: Boolean): Boolean {
         val l = layer ?: return false
         if (l.type != LayerType.VECTOR || l.locked) return false
@@ -144,9 +182,11 @@ class Editor(initial: Project) {
             if (l.drawings.containsKey(f)) shiftLayer(l, f, 1)
         }
         val src = l.drawingAt(f)
-        l.drawings[f] = if (duplicate && src != null) src.copy() else Drawing()
+        val name = l.nextDrawingName()
+        l.drawings[f] = if (duplicate && src != null) src.copy(name) else Drawing(name)
         if (f >= project.frameCount) project.frameCount = f + 1
         frame = f
+        clearSelection()
         notifyChanged()
         return true
     }
@@ -156,11 +196,11 @@ class Editor(initial: Project) {
         if (!l.drawings.containsKey(frame) || l.locked) return false
         checkpoint()
         l.drawings.remove(frame)
+        clearSelection()
         notifyChanged()
         return true
     }
 
-    /** Allonge l'exposition de l'image courante d'une image (décale la suite du calque). */
     fun extendExposure(): Boolean {
         val l = layer ?: return false
         if (l.locked) return false
@@ -170,7 +210,6 @@ class Editor(initial: Project) {
         return true
     }
 
-    /** Raccourcit d'une image (supprime la case courante du calque, la suite recule). */
     fun reduceExposure(): Boolean {
         val l = layer ?: return false
         if (l.locked) return false
@@ -203,6 +242,324 @@ class Editor(initial: Project) {
         notifyChanged()
     }
 
+    // ---------- Substitution de dessins et lip-sync ----------
+
+    /** Expose un dessin existant du calque (substitution) sur l'image courante. */
+    fun exposeDrawing(d: Drawing) {
+        val l = layer ?: return
+        checkpoint()
+        l.drawings[frame] = d
+        clearSelection()
+        notifyChanged()
+    }
+
+    fun renameCurrentDrawing(name: String): Boolean {
+        val d = layer?.drawingAt(frame) ?: return false
+        checkpoint()
+        d.name = name.trim()
+        notifyChanged()
+        return true
+    }
+
+    private fun drawingNamed(l: Layer, name: String): Drawing =
+        l.pool().firstOrNull { it.name.equals(name, ignoreCase = true) } ?: Drawing(name)
+
+    /** Pose la bouche `p` sur l'image courante puis avance de `step` images. */
+    fun lipSync(p: Phoneme, step: Int): Boolean {
+        val l = layer ?: return false
+        if (l.type != LayerType.VECTOR || l.locked) return false
+        checkpoint()
+        l.drawings[frame] = drawingNamed(l, p.letter)
+        val next = frame + step
+        if (next >= project.frameCount) project.frameCount = next + 1
+        frame = next
+        clearSelection()
+        notifyChanged()
+        return true
+    }
+
+    /**
+     * Lip-sync automatique approximatif d'après le volume de la piste son :
+     * silence → X, faible → B, moyen → C, fort → D, très fort → E. Maintien minimal de 2 images.
+     */
+    fun autoLipSync(): Int {
+        val l = layer ?: return 0
+        val a = project.audio ?: return 0
+        if (l.type != LayerType.VECTOR || l.locked) return 0
+        checkpoint()
+        val start = max(0, a.offsetFrame)
+        val end = minOf(project.frameCount - 1, a.offsetFrame + (a.durationMs * project.fps / 1000).toInt())
+        if (end < start) return 0
+        val levels = (start..end).map { a.levelAtFrame(it, project.fps) }
+        val peak = levels.maxOrNull()?.takeIf { it > 0f } ?: return 0
+        val keysToRemove = l.drawings.subMap(start, true, end, true).keys.toList()
+        keysToRemove.forEach { l.drawings.remove(it) }
+        var last: String? = null
+        var held = 0
+        var count = 0
+        for ((i, lv) in levels.withIndex()) {
+            val r = lv / peak
+            val ph = when {
+                r < 0.08f -> Phoneme.X
+                r < 0.30f -> Phoneme.B
+                r < 0.55f -> Phoneme.C
+                r < 0.80f -> Phoneme.D
+                else -> Phoneme.E
+            }.letter
+            if (ph != last && (held >= 2 || last == null)) {
+                l.drawings[start + i] = drawingNamed(l, ph)
+                last = ph; held = 0; count++
+            }
+            held++
+        }
+        // Retour au repos après la fin du son
+        if (end + 1 < project.frameCount && !l.drawings.containsKey(end + 1)) l.drawings[end + 1] = drawingNamed(l, Phoneme.X.letter)
+        notifyChanged()
+        return count
+    }
+
+    // ---------- Opérations sur une plage d'images ----------
+
+    private fun targets(all: Boolean): List<Layer> = if (all) project.layers.filter { !it.locked } else listOfNotNull(layer?.takeIf { !it.locked })
+
+    private fun exposures(l: Layer, from: Int, to: Int): Array<Drawing?> = Array(to - from + 1) { l.drawingAt(from + it) }
+
+    private fun writeExposures(l: Layer, from: Int, arr: Array<Drawing?>, after: Drawing?) {
+        val end = from + arr.size - 1
+        l.drawings.subMap(from, true, end, true).keys.toList().forEach { l.drawings.remove(it) }
+        var prev: Drawing? = l.drawingAt(from - 1)
+        for ((i, d) in arr.withIndex()) {
+            val dd = d ?: if (prev != null) Drawing("") else null
+            if (dd != null && dd !== prev) l.drawings[from + i] = dd
+            prev = dd ?: prev
+        }
+        if (!l.drawings.containsKey(end + 1) && after !== l.drawingAt(end + 1) && after != null) l.drawings[end + 1] = after
+    }
+
+    /** Décale toutes les clés à partir de `from` de `by` images. */
+    fun shiftFrom(from: Int, by: Int, all: Boolean) {
+        checkpoint()
+        for (l in targets(all)) {
+            l.drawings = shifted(l.drawings, from, by)
+            l.transforms = shifted(l.transforms, from, by)
+        }
+        project.frameCount = maxOf(1, project.frameCount + max(0, by), project.lastUsedFrame() + 1)
+        notifyChanged()
+    }
+
+    fun reverseRange(from: Int, to: Int, all: Boolean) {
+        if (to <= from) return
+        checkpoint()
+        for (l in targets(all)) {
+            val after = l.drawingAt(to + 1)
+            writeExposures(l, from, exposures(l, from, to).reversedArray(), after)
+            val tk = l.transforms.subMap(from, true, to, true).toList()
+            tk.forEach { l.transforms.remove(it.first) }
+            tk.forEach { (k, v) -> l.transforms[from + to - k] = v }
+        }
+        notifyChanged()
+    }
+
+    /** Vitesse : facteur > 1 ralentit (plage plus longue), < 1 accélère. */
+    fun scaleRange(from: Int, to: Int, factor: Float, all: Boolean) {
+        if (to < from || factor <= 0f) return
+        checkpoint()
+        val len = to - from + 1
+        val newLen = max(1, (len * factor).roundToInt())
+        val delta = newLen - len
+        for (l in targets(all)) {
+            val old = exposures(l, from, to)
+            val after = l.drawingAt(to + 1)
+            l.drawings = shifted(l.drawings, to + 1, delta)
+            val arr = Array(newLen) { j -> old[floor(j / factor).toInt().coerceIn(0, len - 1)] }
+            writeExposures(l, from, arr, after)
+            val tk = l.transforms.subMap(from, true, to, true).toList()
+            l.transforms = shifted(l.transforms, to + 1, delta)
+            tk.forEach { l.transforms.remove(it.first) }
+            tk.forEach { (k, v) -> l.transforms[from + ((k - from) * factor).roundToInt()] = v }
+        }
+        project.frameCount = maxOf(1, project.frameCount + delta, project.lastUsedFrame() + 1)
+        notifyChanged()
+    }
+
+    /** Répète la plage `times` fois juste après elle (cycles de marche, boucles). */
+    fun repeatRange(from: Int, to: Int, times: Int, all: Boolean) {
+        if (to < from || times < 1) return
+        checkpoint()
+        val len = to - from + 1
+        val delta = len * times
+        for (l in targets(all)) {
+            val old = exposures(l, from, to)
+            val after = l.drawingAt(to + 1)
+            l.drawings = shifted(l.drawings, to + 1, delta)
+            val arr = Array(len * (times + 1)) { old[it % len] }
+            writeExposures(l, from, arr, after)
+            val tk = l.transforms.subMap(from, true, to, true).toList()
+            l.transforms = shifted(l.transforms, to + 1, delta)
+            for (n in 1..times) tk.forEach { (k, v) -> l.transforms[k + n * len] = v }
+        }
+        project.frameCount = maxOf(1, project.frameCount + delta, project.lastUsedFrame() + 1)
+        notifyChanged()
+    }
+
+    // ---------- Repères ----------
+
+    fun setMarker(label: String?) {
+        checkpoint()
+        if (label.isNullOrBlank()) project.markers.remove(frame) else project.markers[frame] = label.trim()
+        notifyChanged()
+    }
+
+    // ---------- Couleurs ----------
+
+    fun replaceColor(old: Int, new: Int): Int {
+        checkpoint()
+        var n = 0
+        for (l in project.layers) for (d in l.pool()) {
+            for (i in d.strokes.indices) {
+                val s = d.strokes[i]
+                if (s.color == old || s.fillColor == old || s.fillColor2 == old) {
+                    d.strokes[i] = s.copy(
+                        color = if (s.color == old) new else s.color,
+                        fillColor = if (s.fillColor == old) new else s.fillColor,
+                        fillColor2 = if (s.fillColor2 == old) new else s.fillColor2,
+                    )
+                    n++
+                }
+            }
+        }
+        val idx = project.palette.indexOf(old)
+        if (idx >= 0) project.palette[idx] = new
+        notifyChanged()
+        return n
+    }
+
+    // ---------- Sélection de traits ----------
+
+    val selection = sortedSetOf<Int>()
+    private var selDrawing: Drawing? = null
+    var clipboard: List<Stroke> = emptyList()
+        private set
+
+    private fun currentDrawing(): Drawing? = layer?.takeIf { it.type == LayerType.VECTOR }?.drawingAt(frame)
+
+    fun hasSelection(): Boolean = selection.isNotEmpty() && selDrawing != null && selDrawing === currentDrawing()
+
+    fun selectedStrokes(): List<Stroke> {
+        val d = currentDrawing() ?: return emptyList()
+        if (!hasSelection()) return emptyList()
+        return selection.filter { it in d.strokes.indices }.map { d.strokes[it] }
+    }
+
+    fun setSelection(indices: Collection<Int>) {
+        selection.clear()
+        selection.addAll(indices)
+        selDrawing = currentDrawing()
+        notifyChanged()
+    }
+
+    fun clearSelection() {
+        selection.clear()
+        selDrawing = null
+    }
+
+    fun selectAll() {
+        val d = currentDrawing() ?: return
+        setSelection(d.strokes.indices.toList())
+    }
+
+    fun selectionBounds(): RectF? {
+        val s = selectedStrokes()
+        if (s.isEmpty()) return null
+        val r = RectF(s[0].bounds())
+        s.forEach { r.union(it.bounds()) }
+        return r
+    }
+
+    /** Applique une matrice aux traits sélectionnés (appeler checkpoint() avant le geste). */
+    fun transformSelection(m: Matrix, notify: Boolean = true) {
+        val d = currentDrawing() ?: return
+        if (!hasSelection()) return
+        for (i in selection) if (i in d.strokes.indices) d.strokes[i] = d.strokes[i].transformed(m)
+        if (notify) notifyChanged()
+    }
+
+    fun replaceSelectedStrokes(strokes: List<Stroke>) {
+        val d = currentDrawing() ?: return
+        selection.forEachIndexed { k, i -> if (i in d.strokes.indices && k < strokes.size) d.strokes[i] = strokes[k] }
+        notifyChanged()
+    }
+
+    fun deleteSelection(): Boolean {
+        val d = currentDrawing() ?: return false
+        if (!hasSelection()) return false
+        checkpoint()
+        selection.sortedDescending().forEach { if (it in d.strokes.indices) d.strokes.removeAt(it) }
+        clearSelection()
+        notifyChanged()
+        return true
+    }
+
+    fun copySelection(): Int {
+        clipboard = selectedStrokes()
+        return clipboard.size
+    }
+
+    fun cutSelection(): Int {
+        val n = copySelection()
+        if (n > 0) deleteSelection()
+        return n
+    }
+
+    fun paste(offset: Float = 0f): Boolean {
+        if (clipboard.isEmpty()) return false
+        checkpoint()
+        val d = drawingForEdit() ?: return false
+        val start = d.strokes.size
+        val m = Matrix().apply { setTranslate(offset, offset) }
+        clipboard.forEach { d.strokes.add(if (offset != 0f) it.transformed(m) else it) }
+        selection.clear()
+        selection.addAll(start until d.strokes.size)
+        selDrawing = d
+        notifyChanged()
+        return true
+    }
+
+    fun duplicateSelection(): Boolean {
+        if (copySelection() == 0) return false
+        return paste(24f)
+    }
+
+    /** Ordre d'empilement : premier plan (true) ou arrière-plan (false). */
+    fun orderSelection(front: Boolean) {
+        val d = currentDrawing() ?: return
+        if (!hasSelection()) return
+        checkpoint()
+        val sel = selectedStrokes()
+        selection.sortedDescending().forEach { d.strokes.removeAt(it) }
+        if (front) {
+            val start = d.strokes.size
+            d.strokes.addAll(sel)
+            setSelection((start until d.strokes.size).toList())
+        } else {
+            d.strokes.addAll(0, sel)
+            setSelection(sel.indices.toList())
+        }
+    }
+
+    fun styleSelection(color: Int? = null, fill: Int? = null, removeFill: Boolean = false, width: Float? = null, style: BrushStyle? = null) {
+        if (!hasSelection()) return
+        checkpoint()
+        replaceSelectedStrokes(selectedStrokes().map { s ->
+            s.copy(
+                color = color ?: s.color,
+                fillColor = if (removeFill) null else fill ?: s.fillColor,
+                width = if (width != null && s.kind != com.pixelpro.anim.model.ShapeKind.TEXT) width else s.width,
+                style = style ?: s.style,
+            )
+        })
+    }
+
     // ---------- Transformations (clés interpolées) ----------
 
     fun setTransformKey(): Boolean {
@@ -214,6 +571,13 @@ class Editor(initial: Project) {
         return true
     }
 
+    fun setTransformValue(t: Transform) {
+        val l = layer ?: return
+        checkpoint()
+        l.transforms[frame] = t
+        notifyChanged()
+    }
+
     fun deleteTransformKey(): Boolean {
         val l = layer ?: return false
         if (!l.transforms.containsKey(frame) || l.locked) return false
@@ -223,17 +587,6 @@ class Editor(initial: Project) {
         return true
     }
 
-    /** Active / désactive l'accélération-décélération sur la clé courante. Renvoie l'état ou null. */
-    fun toggleEase(): Boolean? {
-        val l = layer ?: return null
-        val t = l.transforms[frame] ?: return null
-        checkpoint()
-        val nt = t.copy(ease = !t.ease)
-        l.transforms[frame] = nt
-        notifyChanged()
-        return nt.ease
-    }
-
     fun resetTransforms(i: Int) {
         val l = project.layers.getOrNull(i) ?: return
         checkpoint()
@@ -241,22 +594,102 @@ class Editor(initial: Project) {
         notifyChanged()
     }
 
+    // ---------- Os de déformation ----------
+
+    fun addBone(b: com.pixelpro.anim.model.Bone): Boolean {
+        val l = layer ?: return false
+        if (l.type != LayerType.VECTOR || l.locked) return false
+        checkpoint()
+        l.bones.add(b)
+        l.boneKeys.replaceAll { _, v -> FloatArray(l.bones.size) { v.getOrElse(it) { 0f } } }
+        notifyChanged()
+        return true
+    }
+
+    fun clearBones(): Boolean {
+        val l = layer ?: return false
+        if (l.bones.isEmpty()) return false
+        checkpoint()
+        l.bones.clear()
+        l.boneKeys.clear()
+        notifyChanged()
+        return true
+    }
+
+    fun deleteBoneKey(): Boolean {
+        val l = layer ?: return false
+        if (!l.boneKeys.containsKey(frame)) return false
+        checkpoint()
+        l.boneKeys.remove(frame)
+        notifyChanged()
+        return true
+    }
+
+    fun setBoneKey(): Boolean {
+        val l = layer ?: return false
+        if (l.bones.isEmpty()) return false
+        checkpoint()
+        l.boneKeys[frame] = l.boneAnglesAt(frame)
+        notifyChanged()
+        return true
+    }
+
+    // ---------- Intervalles automatiques (morphing) ----------
+
+    /** Crée les dessins intermédiaires entre le dessin exposé à `from` et celui à `to`. */
+    fun morphBetween(from: Int, to: Int): Int {
+        val l = layer ?: return 0
+        if (l.type != LayerType.VECTOR || l.locked || to - from < 2) return 0
+        val a = l.drawingAt(from) ?: return 0
+        val b = l.drawingAt(to) ?: return 0
+        if (a === b) return 0
+        checkpoint()
+        if (!l.drawings.containsKey(to)) l.drawings[to] = b
+        if (!l.drawings.containsKey(from)) l.drawings[from] = a
+        var n = 0
+        for (f in from + 1 until to) {
+            val t = (f - from).toFloat() / (to - from)
+            l.drawings[f] = com.pixelpro.anim.engine.Morph.between(a, b, t, "${a.name}>${b.name} ${f - from}")
+            n++
+        }
+        notifyChanged()
+        return n
+    }
+
+    // ---------- Poses (bibliothèque de poses entre rigs compatibles) ----------
+
+    fun capturePose(): Map<String, Transform> =
+        project.layers.filter { it.type != LayerType.CAMERA }.associate { it.name to it.transformAt(frame) }
+
+    fun applyPose(pose: Map<String, Transform>): Int {
+        checkpoint()
+        var n = 0
+        for (l in project.layers) pose[l.name]?.let { l.transforms[frame] = it; n++ }
+        notifyChanged()
+        return n
+    }
+
     // ---------- Calques ----------
 
     fun addLayer() {
         checkpoint()
         val l = Layer(nextLayerName())
-        l.drawings[0] = Drawing()
-        val at = (layerIndex + 1).coerceIn(0, project.layers.size)
-        project.layers.add(at, l)
-        layerIndex = at
+        l.drawings[0] = Drawing("1")
+        insertAboveCurrent(l)
         notifyChanged()
     }
 
-    private fun nextLayerName(): String {
-        var n = project.layers.size + 1
-        while (project.layers.any { it.name == "Calque $n" }) n++
-        return "Calque $n"
+    private fun insertAboveCurrent(l: Layer) {
+        val at = (layerIndex + 1).coerceIn(0, project.layers.size)
+        project.layers.add(at, l)
+        layerIndex = at
+        clearSelection()
+    }
+
+    private fun nextLayerName(base: String = "Calque"): String {
+        var n = project.layers.count { it.name.startsWith(base) } + 1
+        while (project.layers.any { it.name == "$base $n" }) n++
+        return "$base $n"
     }
 
     fun addImageLayer(bmp: Bitmap, data: String, name: String) {
@@ -265,25 +698,91 @@ class Editor(initial: Project) {
         l.image = bmp
         l.imageData = data
         l.opacity = 0.6f
-        l.locked = false
         project.layers.add(0, l)
         layerIndex += 1
         notifyChanged()
     }
 
-    fun deleteLayer(i: Int): Boolean {
-        if (project.layers.size <= 1 || i !in project.layers.indices) return false
+    /** Ajoute la caméra si besoin et la sélectionne. Renvoie vrai si elle vient d'être créée. */
+    fun ensureCamera(): Boolean {
+        val existing = project.layers.indexOfFirst { it.type == LayerType.CAMERA }
+        if (existing >= 0) { selectLayer(existing); return false }
         checkpoint()
-        project.layers.removeAt(i)
+        project.layers.add(Layer("Caméra", LayerType.CAMERA))
+        layerIndex = project.layers.size - 1
+        clearSelection()
+        tool = Tool.TRANSFORM
+        notifyChanged()
+        return true
+    }
+
+    fun addParticles(preset: ParticlePreset) {
+        checkpoint()
+        val l = Layer(nextLayerName(preset.label), LayerType.PARTICLES)
+        l.particles = ParticleSettings.of(preset)
+        insertAboveCurrent(l)
+        notifyChanged()
+    }
+
+    fun addVectorLayer(name: String, d: Drawing) {
+        checkpoint()
+        val l = Layer(name)
+        l.drawings[frame.coerceAtLeast(0)] = d
+        insertAboveCurrent(l)
+        notifyChanged()
+    }
+
+    /** Insère des calques venant de la bibliothèque (identifiants et parentés renouvelés). */
+    fun insertLayers(src: List<Layer>) {
+        if (src.isEmpty()) return
+        checkpoint()
+        val ids = HashMap<String, String>()
+        val copies = src.map { s -> s.deepCopy(keepId = false).also { ids[s.id] = it.id } }
+        copies.forEachIndexed { i, c -> c.parentId = src[i].parentId?.let { ids[it] } }
+        var at = (layerIndex + 1).coerceIn(0, project.layers.size)
+        for (c in copies) project.layers.add(at++, c)
+        layerIndex = at - 1
+        project.frameCount = maxOf(project.frameCount, project.lastUsedFrame() + 1)
+        clearSelection()
+        notifyChanged()
+    }
+
+    /** Calque et tous ses descendants (pour enregistrer un rig complet). */
+    fun withDescendants(l: Layer): List<Layer> =
+        project.layers.filter { it === l || (it !== l && project.isDescendant(it, l)) }
+
+    fun setParent(i: Int, parent: Layer?): Boolean {
+        val l = project.layers.getOrNull(i) ?: return false
+        if (parent != null && project.isDescendant(parent, l)) return false
+        checkpoint()
+        l.parentId = parent?.id
+        notifyChanged()
+        return true
+    }
+
+    fun updateLayer(i: Int, block: (Layer) -> Unit) {
+        val l = project.layers.getOrNull(i) ?: return
+        block(l)
+        notifyChanged()
+    }
+
+    fun deleteLayer(i: Int): Boolean {
+        if (project.layers.count { it.type != LayerType.CAMERA } <= 1 && project.layers.getOrNull(i)?.type != LayerType.CAMERA) return false
+        if (i !in project.layers.indices) return false
+        checkpoint()
+        val removed = project.layers.removeAt(i)
+        project.layers.forEach { if (it.parentId == removed.id) it.parentId = removed.parentId }
         clampSelection()
+        clearSelection()
         notifyChanged()
         return true
     }
 
     fun duplicateLayer(i: Int) {
         val src = project.layers.getOrNull(i) ?: return
+        if (src.type == LayerType.CAMERA) return
         checkpoint()
-        val c = src.deepCopy()
+        val c = src.deepCopy(keepId = false)
         c.name = src.name + " copie"
         project.layers.add(i + 1, c)
         layerIndex = i + 1
@@ -317,6 +816,18 @@ class Editor(initial: Project) {
     fun toggleLock(i: Int) {
         val l = project.layers.getOrNull(i) ?: return
         l.locked = !l.locked
+        notifyChanged()
+    }
+
+    // ---------- Son ----------
+
+    fun setAudio(a: AudioClip?) {
+        checkpoint()
+        project.audio = a
+        if (a != null) {
+            val end = a.offsetFrame + (a.durationMs * project.fps / 1000).toInt() + 1
+            if (end > project.frameCount) project.frameCount = end
+        }
         notifyChanged()
     }
 

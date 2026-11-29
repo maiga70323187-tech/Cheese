@@ -5,6 +5,7 @@ import android.graphics.Color
 import com.pixelpro.anim.editor.Editor
 import com.pixelpro.anim.export.FrameRenderer
 import com.pixelpro.anim.model.Drawing
+import com.pixelpro.anim.model.Interp
 import com.pixelpro.anim.model.Layer
 import com.pixelpro.anim.model.Project
 import com.pixelpro.anim.model.ProjectIO
@@ -39,7 +40,7 @@ class CoreTest {
         )
         l.drawings[5] = Drawing(mutableListOf(rect(10f, 10f, 100f, 50f)))
         l.transforms[0] = Transform()
-        l.transforms[10] = Transform(100f, -50f, 45f, 2f, 2f, ease = true)
+        l.transforms[10] = Transform(100f, -50f, 45f, 2f, 2f, interp = Interp.EASE)
         l.opacity = 0.5f
         l.locked = true
         p.frameCount = 30
@@ -58,7 +59,7 @@ class CoreTest {
         assertEquals(0x80FF0000.toInt(), s.color)
         assertEquals(Color.BLUE, s.fillColor)
         assertEquals(0.8f, s.pressures!![1], 0.01f)
-        assertEquals(Transform(100f, -50f, 45f, 2f, 2f, true), ql.transforms[10])
+        assertEquals(Transform(100f, -50f, 45f, 2f, 2f, interp = Interp.EASE), ql.transforms[10])
         assertEquals(0.5f, ql.opacity, 0.001f)
         assertTrue(ql.locked)
     }
@@ -81,7 +82,7 @@ class CoreTest {
         assertEquals(50f, l.transformAt(5).tx, 0.001f)
         assertEquals(45f, l.transformAt(5).rotation, 0.001f)
         assertEquals(100f, l.transformAt(20).tx, 0.001f) // maintien après la dernière clé
-        l.transforms[0] = Transform(0f, 0f, ease = true)
+        l.transforms[0] = Transform(0f, 0f, interp = Interp.EASE)
         val eased = l.transformAt(2).tx
         assertTrue("ease-in doit démarrer plus lentement", eased < 20f)
         assertEquals(50f, l.transformAt(5).tx, 0.001f)

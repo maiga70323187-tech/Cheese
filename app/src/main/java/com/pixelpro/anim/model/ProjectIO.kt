@@ -7,16 +7,23 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.IdentityHashMap
 
-/** Format de projet ouvert et lisible : JSON (extension .ppa). */
+/**
+ * Format de projet ouvert (JSON, extension .ppa).
+ * v1 : un dessin par clé. v2 : réserve de dessins par calque + expositions (substitution),
+ * hiérarchie, caméra, effets, particules, son, repères. La lecture v1 reste prise en charge.
+ */
 object ProjectIO {
     const val FORMAT = "pixelpro-anim"
-    const val VERSION = 1
+    const val VERSION = 2
     const val EXT = ".ppa"
 
     private fun r(v: Float): Double = Math.round(v * 1000.0) / 1000.0
 
-    fun toJson(p: Project): String {
+    fun toJson(p: Project): String = projectToJson(p).toString()
+
+    fun projectToJson(p: Project): JSONObject {
         val o = JSONObject()
         o.put("format", FORMAT)
         o.put("version", VERSION)
@@ -27,38 +34,87 @@ object ProjectIO {
         o.put("frameCount", p.frameCount)
         o.put("background", p.background)
         o.put("palette", JSONArray().apply { p.palette.forEach { put(it) } })
-        val layers = JSONArray()
-        for (l in p.layers) {
-            val lo = JSONObject()
-            lo.put("name", l.name)
-            lo.put("type", l.type.name)
-            lo.put("visible", l.visible)
-            lo.put("opacity", r(l.opacity))
-            lo.put("locked", l.locked)
-            l.imageData?.let { lo.put("image", it) }
-            val da = JSONArray()
-            for ((f, d) in l.drawings) {
-                val sa = JSONArray()
-                for (s in d.strokes) sa.put(strokeToJson(s))
-                da.put(JSONObject().put("f", f).put("s", sa))
-            }
-            lo.put("drawings", da)
-            val ta = JSONArray()
-            for ((f, t) in l.transforms) {
-                ta.put(
-                    JSONObject().put("f", f).put("tx", r(t.tx)).put("ty", r(t.ty))
-                        .put("r", r(t.rotation)).put("sx", r(t.sx)).put("sy", r(t.sy))
-                        .put("e", t.ease)
-                )
-            }
-            lo.put("transforms", ta)
-            layers.put(lo)
+        if (p.markers.isNotEmpty()) o.put("markers", JSONArray().apply { p.markers.forEach { (f, l) -> put(JSONArray().put(f).put(l)) } })
+        p.audio?.let { a ->
+            o.put("audio", JSONObject().put("name", a.name).put("mime", a.mime).put("data", a.data)
+                .put("duration", a.durationMs).put("offset", a.offsetFrame).put("volume", r(a.volume))
+                .put("peaks", floatsToString(a.peaks, 100f)))
         }
-        o.put("layers", layers)
-        return o.toString()
+        o.put("layers", JSONArray().apply { p.layers.forEach { put(layerToJson(it)) } })
+        return o
     }
 
-    private fun strokeToJson(s: Stroke): JSONObject {
+    fun layerToJson(l: Layer): JSONObject {
+        val lo = JSONObject()
+        lo.put("id", l.id)
+        lo.put("name", l.name)
+        lo.put("type", l.type.name)
+        lo.put("visible", l.visible)
+        lo.put("opacity", r(l.opacity))
+        lo.put("locked", l.locked)
+        l.parentId?.let { lo.put("parent", it) }
+        if (l.pivotX != null && l.pivotY != null) lo.put("pivot", JSONArray().put(r(l.pivotX!!)).put(r(l.pivotY!!)))
+        if (l.depth != 1f) lo.put("depth", r(l.depth))
+        if (l.blend != BlendMode.NORMAL) lo.put("blend", l.blend.name)
+        if (l.clip) lo.put("clip", true)
+        if (!l.effects.isEmpty) lo.put("fx", fxToJson(l.effects))
+        l.particles?.let { lo.put("particles", particlesToJson(it)) }
+        l.imageData?.let { lo.put("image", it) }
+        val pool = l.pool()
+        val index = IdentityHashMap<Drawing, Int>()
+        val pa = JSONArray()
+        pool.forEachIndexed { i, d ->
+            index[d] = i
+            val sa = JSONArray()
+            d.strokes.forEach { sa.put(strokeToJson(it)) }
+            pa.put(JSONObject().put("n", d.name).put("s", sa))
+        }
+        lo.put("pool", pa)
+        lo.put("exposure", JSONArray().apply { l.drawings.forEach { (f, d) -> put(JSONArray().put(f).put(index[d])) } })
+        val ta = JSONArray()
+        for ((f, t) in l.transforms) {
+            val to = JSONObject().put("f", f).put("tx", r(t.tx)).put("ty", r(t.ty)).put("r", r(t.rotation))
+                .put("sx", r(t.sx)).put("sy", r(t.sy))
+            if (t.alpha != 1f) to.put("a", r(t.alpha))
+            if (t.shake != 0f) to.put("sh", r(t.shake))
+            if (t.interp != Interp.LINEAR) to.put("i", t.interp.name)
+            ta.put(to)
+        }
+        lo.put("transforms", ta)
+        if (l.bones.isNotEmpty()) {
+            lo.put("bones", JSONArray().apply { l.bones.forEach { put(JSONArray().put(it.parent).put(r(it.x)).put(r(it.y)).put(r(it.length)).put(r(it.angle))) } })
+            lo.put("boneKeys", JSONArray().apply { l.boneKeys.forEach { (f, v) -> put(JSONArray().put(f).put(floatsToString(v, 100f))) } })
+        }
+        return lo
+    }
+
+    private fun fxToJson(e: LayerEffects) = JSONObject().put("blur", r(e.blur)).put("glow", r(e.glow)).put("glowColor", e.glowColor)
+        .put("shadow", r(e.shadow)).put("shadowColor", e.shadowColor).put("hue", r(e.hue))
+        .put("sat", r(e.saturation)).put("bri", r(e.brightness)).put("con", r(e.contrast))
+
+    private fun fxFromJson(o: JSONObject) = LayerEffects(
+        o.optDouble("blur", 0.0).toFloat(), o.optDouble("glow", 0.0).toFloat(), o.optInt("glowColor", 0xFFFFE082.toInt()),
+        o.optDouble("shadow", 0.0).toFloat(), o.optInt("shadowColor", 0x99000000.toInt()), o.optDouble("hue", 0.0).toFloat(),
+        o.optDouble("sat", 1.0).toFloat(), o.optDouble("bri", 0.0).toFloat(), o.optDouble("con", 1.0).toFloat(),
+    )
+
+    private fun particlesToJson(s: ParticleSettings) = JSONObject().put("preset", s.preset.name).put("rate", r(s.rate))
+        .put("speed", r(s.speed)).put("angle", r(s.angle)).put("spread", r(s.spread)).put("gravity", r(s.gravity))
+        .put("wind", r(s.wind)).put("size", r(s.size)).put("life", r(s.life)).put("color", s.color).put("seed", s.seed)
+
+    private fun particlesFromJson(o: JSONObject): ParticleSettings {
+        val preset = runCatching { ParticlePreset.valueOf(o.optString("preset")) }.getOrDefault(ParticlePreset.RAIN)
+        val d = ParticleSettings.of(preset)
+        return ParticleSettings(
+            preset, o.optDouble("rate", d.rate.toDouble()).toFloat(), o.optDouble("speed", d.speed.toDouble()).toFloat(),
+            o.optDouble("angle", d.angle.toDouble()).toFloat(), o.optDouble("spread", d.spread.toDouble()).toFloat(),
+            o.optDouble("gravity", d.gravity.toDouble()).toFloat(), o.optDouble("wind", d.wind.toDouble()).toFloat(),
+            o.optDouble("size", d.size.toDouble()).toFloat(), o.optDouble("life", d.life.toDouble()).toFloat(),
+            o.optInt("color", d.color), o.optInt("seed", d.seed),
+        )
+    }
+
+    fun strokeToJson(s: Stroke): JSONObject {
         val o = JSONObject()
         o.put("k", s.kind.name)
         o.put("c", s.color)
@@ -66,6 +122,13 @@ object ProjectIO {
         s.fillColor?.let { o.put("fl", it) }
         o.put("p", floatsToString(s.points, 10f))
         s.pressures?.let { o.put("pr", floatsToString(it, 100f)) }
+        if (s.style != BrushStyle.SMOOTH) o.put("st", s.style.name)
+        s.text?.let { o.put("t", it) }
+        if (s.font != 0) o.put("fo", s.font)
+        if (s.angle != 0f) o.put("a", r(s.angle))
+        if (s.reveal != 0f) o.put("rv", r(s.reveal))
+        if (s.fillType != FillType.SOLID) o.put("ft", s.fillType.name)
+        s.fillColor2?.let { o.put("fl2", it) }
         return o
     }
 
@@ -73,8 +136,8 @@ object ProjectIO {
         val sb = StringBuilder(a.size * 6)
         for (i in a.indices) {
             if (i > 0) sb.append(',')
-            val v = Math.round(a[i] * scale)
-            if (scale == 1f) sb.append(v) else sb.append(v / scale.toDouble())
+            if (a[i].isNaN()) { sb.append("N"); continue }
+            sb.append(Math.round(a[i] * scale) / scale.toDouble())
         }
         return sb.toString()
     }
@@ -82,59 +145,105 @@ object ProjectIO {
     private fun parseFloats(s: String): FloatArray {
         if (s.isEmpty()) return FloatArray(0)
         val parts = s.split(',')
-        return FloatArray(parts.size) { parts[it].toFloat() }
+        return FloatArray(parts.size) { if (parts[it] == "N") Float.NaN else parts[it].toFloat() }
     }
 
     fun fromJson(text: String): Project {
         val o = JSONObject(text)
         require(o.optString("format") == FORMAT) { "Ce fichier n'est pas un projet PixelPro Anim" }
         val p = Project(
-            o.optString("name", "Sans titre"),
-            o.optInt("width", 1920),
-            o.optInt("height", 1080),
-            o.optInt("fps", 12),
-            o.optInt("frameCount", 24),
+            o.optString("name", "Sans titre"), o.optInt("width", 1920), o.optInt("height", 1080),
+            o.optInt("fps", 12), o.optInt("frameCount", 24),
         )
         p.background = o.optInt("background", -1)
         o.optJSONArray("palette")?.let { a -> for (i in 0 until a.length()) p.palette.add(a.getInt(i)) }
-        val layers = o.optJSONArray("layers") ?: JSONArray()
-        for (i in 0 until layers.length()) {
-            val lo = layers.getJSONObject(i)
-            val type = runCatching { LayerType.valueOf(lo.optString("type", "VECTOR")) }.getOrDefault(LayerType.VECTOR)
-            val l = Layer(lo.optString("name", "Calque"), type)
-            l.visible = lo.optBoolean("visible", true)
-            l.opacity = lo.optDouble("opacity", 1.0).toFloat()
-            l.locked = lo.optBoolean("locked", false)
-            if (lo.has("image")) {
-                l.imageData = lo.getString("image")
-                l.image = decodeBitmap(l.imageData!!)
-            }
-            val da = lo.optJSONArray("drawings") ?: JSONArray()
-            for (j in 0 until da.length()) {
-                val dob = da.getJSONObject(j)
-                val d = Drawing()
-                val sa = dob.optJSONArray("s") ?: JSONArray()
-                for (k in 0 until sa.length()) d.strokes.add(strokeFromJson(sa.getJSONObject(k)))
-                l.drawings[dob.getInt("f")] = d
-            }
-            val ta = lo.optJSONArray("transforms") ?: JSONArray()
-            for (j in 0 until ta.length()) {
-                val t = ta.getJSONObject(j)
-                l.transforms[t.getInt("f")] = Transform(
-                    t.optDouble("tx", 0.0).toFloat(), t.optDouble("ty", 0.0).toFloat(),
-                    t.optDouble("r", 0.0).toFloat(), t.optDouble("sx", 1.0).toFloat(),
-                    t.optDouble("sy", 1.0).toFloat(), t.optBoolean("e", false)
-                )
-            }
-            p.layers.add(l)
+        o.optJSONArray("markers")?.let { a ->
+            for (i in 0 until a.length()) { val m = a.getJSONArray(i); p.markers[m.getInt(0)] = m.getString(1) }
         }
-        if (p.layers.isEmpty()) p.layers.add(Layer("Calque 1").apply { drawings[0] = Drawing() })
+        o.optJSONObject("audio")?.let { a ->
+            p.audio = AudioClip(
+                a.optString("name", "Son"), a.optString("mime", "audio/mpeg"), a.getString("data"),
+                a.optLong("duration", 0), parseFloats(a.optString("peaks", "")),
+                a.optInt("offset", 0), a.optDouble("volume", 1.0).toFloat(),
+            )
+        }
+        val layers = o.optJSONArray("layers") ?: JSONArray()
+        for (i in 0 until layers.length()) p.layers.add(layerFromJson(layers.getJSONObject(i)))
+        if (p.layers.none { it.type != LayerType.CAMERA }) p.layers.add(0, Layer("Calque 1").apply { drawings[0] = Drawing("1") })
         if (p.palette.isEmpty()) p.palette.addAll(Project.DEFAULT_PALETTE)
         p.frameCount = maxOf(1, p.frameCount, p.lastUsedFrame() + 1)
         return p
     }
 
-    private fun strokeFromJson(o: JSONObject): Stroke {
+    fun layerFromJson(lo: JSONObject): Layer {
+        val type = runCatching { LayerType.valueOf(lo.optString("type", "VECTOR")) }.getOrDefault(LayerType.VECTOR)
+        val l = Layer(lo.optString("name", "Calque"), type, lo.optString("id", "").ifEmpty { Layer.newId() })
+        l.visible = lo.optBoolean("visible", true)
+        l.opacity = lo.optDouble("opacity", 1.0).toFloat()
+        l.locked = lo.optBoolean("locked", false)
+        l.parentId = lo.optString("parent", "").ifEmpty { null }
+        lo.optJSONArray("pivot")?.let { l.pivotX = it.getDouble(0).toFloat(); l.pivotY = it.getDouble(1).toFloat() }
+        l.depth = lo.optDouble("depth", 1.0).toFloat()
+        l.blend = runCatching { BlendMode.valueOf(lo.optString("blend", "NORMAL")) }.getOrDefault(BlendMode.NORMAL)
+        l.clip = lo.optBoolean("clip", false)
+        lo.optJSONObject("fx")?.let { l.effects = fxFromJson(it) }
+        lo.optJSONObject("particles")?.let { l.particles = particlesFromJson(it) }
+        if (lo.has("image")) {
+            l.imageData = lo.getString("image")
+            l.image = decodeBitmap(l.imageData!!)
+        }
+        if (lo.has("pool")) {
+            val pa = lo.getJSONArray("pool")
+            val pool = (0 until pa.length()).map { j ->
+                val dob = pa.getJSONObject(j)
+                val d = Drawing(dob.optString("n", ""))
+                val sa = dob.optJSONArray("s") ?: JSONArray()
+                for (k in 0 until sa.length()) d.strokes.add(strokeFromJson(sa.getJSONObject(k)))
+                d
+            }
+            val ex = lo.optJSONArray("exposure") ?: JSONArray()
+            for (j in 0 until ex.length()) {
+                val e = ex.getJSONArray(j)
+                pool.getOrNull(e.getInt(1))?.let { l.drawings[e.getInt(0)] = it }
+            }
+        } else {
+            // Format v1 : un dessin par clé
+            val da = lo.optJSONArray("drawings") ?: JSONArray()
+            for (j in 0 until da.length()) {
+                val dob = da.getJSONObject(j)
+                val d = Drawing("${j + 1}")
+                val sa = dob.optJSONArray("s") ?: JSONArray()
+                for (k in 0 until sa.length()) d.strokes.add(strokeFromJson(sa.getJSONObject(k)))
+                l.drawings[dob.getInt("f")] = d
+            }
+        }
+        lo.optJSONArray("bones")?.let { ba ->
+            for (j in 0 until ba.length()) {
+                val b = ba.getJSONArray(j)
+                l.bones.add(Bone(b.getInt(0), b.getDouble(1).toFloat(), b.getDouble(2).toFloat(), b.getDouble(3).toFloat(), b.getDouble(4).toFloat()))
+            }
+        }
+        lo.optJSONArray("boneKeys")?.let { ka ->
+            for (j in 0 until ka.length()) { val k = ka.getJSONArray(j); l.boneKeys[k.getInt(0)] = parseFloats(k.getString(1)) }
+        }
+        val ta = lo.optJSONArray("transforms") ?: JSONArray()
+        for (j in 0 until ta.length()) {
+            val t = ta.getJSONObject(j)
+            val interp = when {
+                t.has("i") -> runCatching { Interp.valueOf(t.getString("i")) }.getOrDefault(Interp.LINEAR)
+                t.optBoolean("e", false) -> Interp.EASE
+                else -> Interp.LINEAR
+            }
+            l.transforms[t.getInt("f")] = Transform(
+                t.optDouble("tx", 0.0).toFloat(), t.optDouble("ty", 0.0).toFloat(), t.optDouble("r", 0.0).toFloat(),
+                t.optDouble("sx", 1.0).toFloat(), t.optDouble("sy", 1.0).toFloat(), t.optDouble("a", 1.0).toFloat(),
+                t.optDouble("sh", 0.0).toFloat(), interp,
+            )
+        }
+        return l
+    }
+
+    fun strokeFromJson(o: JSONObject): Stroke {
         val kind = runCatching { ShapeKind.valueOf(o.getString("k")) }.getOrDefault(ShapeKind.FREEHAND)
         return Stroke(
             kind,
@@ -143,6 +252,13 @@ object ProjectIO {
             o.optInt("c", -0x1000000),
             o.optDouble("w", 4.0).toFloat(),
             if (o.has("fl")) o.getInt("fl") else null,
+            runCatching { BrushStyle.valueOf(o.optString("st", "SMOOTH")) }.getOrDefault(BrushStyle.SMOOTH),
+            if (o.has("t")) o.getString("t") else null,
+            o.optInt("fo", 0),
+            o.optDouble("a", 0.0).toFloat(),
+            o.optDouble("rv", 0.0).toFloat(),
+            runCatching { FillType.valueOf(o.optString("ft", "SOLID")) }.getOrDefault(FillType.SOLID),
+            if (o.has("fl2")) o.getInt("fl2") else null,
         )
     }
 

@@ -1,221 +1,167 @@
-# Couverture du cahier des charges
+# Couverture du cahier des charges (version 2.0.0)
 
-**Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (8 pages, rubriques 01 à 32).
-**Application** : PixelPro Anim pour Android. Le cahier des charges sert de cible fonctionnelle ; l'application est une réimplémentation originale, sans code ni ressource Toon Boom.
+**Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
+**Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
 
 **Légende**
-- ✅ fait
-- 🟡 partiel
-- 🔜 lot suivant (L2 = animation pro, L3 = rigging, caméra et effets)
-- ⛔ hors périmètre mobile, ou réservé à une version ordinateur ou serveur
+- ✅ fait et couvert par un test automatique
+- ✅* fait, mais dépend des codecs du téléphone : non vérifiable sans appareil réel, à valider en recette
+- 🟡 partiel, version simplifiée adaptée au mobile
+- ⛔ hors périmètre d'une application mobile
 
 ## Synthèse
 
-| Lot | Contenu | État |
-|---|---|---|
-| **L1 — Socle** (v1.0 → v1.1) | Accueil et gestion des projets, dessin vectoriel, timeline / exposition, pelure d'oignon, clés interpolées, calques, palette, rotoscopie, export MP4 / PNG | ✅ livré |
-| **L2 — Animation pro** | Sélection et transformation de traits, copier/coller, texte, son et lip-sync manuel, GIF, pivot réglable, parenté de calques, rotation de la vue, guides | 🔜 proposé |
-| **L3 — Rigging, caméra, effets** | Os simples, bibliothèque de poses, caméra animée et multiplan 2D, effets de base, particules prêtes à l'emploi, pinceaux texturés, bibliothèque de ressources | 🔜 à planifier |
-| **Hors périmètre** | 3D (FBX/USD/Alembic), compositing nodal complet, Cryptomatte/OpenFX, scripts Python/JS, Harmony Server, ProRes/EXR/DPX, IA générative embarquée | ⛔ |
+- **Couvert** : les 10 grandes capacités sauf deux (compositing nodal complet, 3D), sous une forme adaptée au téléphone.
+- **Tests** : 32 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os, le morphing, les particules, le GIF, la bibliothèque et des parcours d'interface simulés au doigt.
+- **À valider sur appareil réel** : l'export MP4, l'intégration du son dans le MP4 et la lecture du son. Ils reposent sur les encodeurs matériels.
 
-## Détail par rubrique
+## I. Les dix grandes capacités
 
-### I. Les dix grandes capacités (01–10)
+| # | Capacité | État | Mise en œuvre |
+|---|---|---|---|
+| 01 | Image par image | ✅ | Dessins, exposition, pelure d'oignon, duplication, intervalles par morphing |
+| 02 | Cut-out | ✅ | Un calque par partie, parenté, pivots, clés interpolées, poses |
+| 03 | Rigging | 🟡 | Hiérarchie FK + os de déformation ; pas d'IK ni de contrôleurs |
+| 04 | Dessin et illustration | ✅ | Vectoriel, 4 styles de pinceau, formes, texte, dégradés |
+| 05 | Compositing | 🟡 | Calques, modes de fusion, masques, effets ; pas de vue nodale |
+| 06 | Motion design | ✅ | Texte animé, clés (position, rotation, échelle, opacité), interpolations, particules |
+| 07 | Hybride 2D/3D | ⛔ | — |
+| 08 | Effets et simulations | ✅ | 8 systèmes de particules, lueur, ombre, flou, couleurs |
+| 09 | Caméra virtuelle | ✅ | Cadrage, zoom, rotation, travelling, tremblement, parallaxe multiplan |
+| 10 | Jeux vidéo | ✅ | Planche de sprites PNG + description JSON, séquences transparentes |
 
-| # | Capacité | État |
-|---|---|---|
-| 01 | Animation image par image | ✅ |
-| 02 | Animation cut-out | 🟡 calques + clés interpolées ; parenté des membres en L2 |
-| 03 | Rigging professionnel | 🔜 L2 (parenté, pivots) / L3 (os) |
-| 04 | Dessin et illustration | ✅ vectoriel ; 🔜 bitmap et texturé en L3 |
-| 05 | Compositing nodal | ⛔ (remplacé par des calques avec opacité) |
-| 06 | Motion design | 🟡 clés interpolées ; 🔜 texte en L2 |
-| 07 | Hybride 2D/3D | ⛔ |
-| 08 | Effets et simulations | 🔜 L3 (préréglages pluie, neige, étincelles) |
-| 09 | Caméra virtuelle | 🔜 L3 (zoom, panoramique, tremblement, parallaxe 2D) |
-| 10 | Jeux vidéo | 🟡 séquence PNG transparente ; 🔜 planches de sprites en L3 |
+## II. Détail par rubrique
 
 ### 11. Rigging et contrôle des personnages
-
-| État | Éléments |
-|---|---|
-| 🟡 | Pivots d'articulation (pivot fixe au centre), verrouillage sélectif |
-| 🔜 L2 | Pivot réglable, hiérarchisation parent-enfant, cinématique directe (FK) |
-| 🔜 L3 | Squelettes simples, bibliothèque de poses, substitution de dessins (bouches, mains) |
-| ⛔ | IK avancée, contraintes multiples, Master / Attribute / Skeleton Controllers, scripts de rig |
+- ✅ Hiérarchie parent-enfant, pivots d'articulation (mode Pivot), cinématique directe.
+- ✅ Bibliothèque de poses, réutilisation entre rigs compatibles (par nom de calque).
+- ✅ Substitution de dessins, verrouillage sélectif.
+- 🟡 Squelettes articulés : os de déformation par calque.
+- ⛔ IK, contraintes, Master / Attribute / Skeleton Controllers.
 
 ### 12. Déformation avancée
-
-| État | Éléments |
-|---|---|
-| 🔜 L3 | Déformation par os simple (chaîne de 2 ou 3 os), étirement et compression |
-| ⛔ | Courbes, enveloppes, maillage, Game Bone, Dynamic Springs, déformation de textures |
+- ✅ Déformation par os, chaînes d'os, déformation des articulations (mélange pondéré).
+- ⛔ Courbes, enveloppes, maillage, Game Bone, ressorts dynamiques.
 
 ### 13. Animation et gestion des mouvements
-
-| État | Éléments |
-|---|---|
-| ✅ | Images clés, interpolation automatique et linéaire, accélération / décélération, rotation, dimensions et position X/Y animées, animation en boucle (lecture) |
-| 🔜 L2 | Opacité animée, trajectoires visibles, inversion, modification de vitesse, décalage temporel, répétition de cycles (marche, course) |
-| 🔜 L3 | Courbes de Bézier (éditeur simplifié), animation sur chemin |
-| ⛔ | Axe Z (profondeur 3D) |
+- ✅ Images clés, interpolation automatique, linéaire, lissée, accélération, décélération, maintien.
+- ✅ Rotation, échelle, position, opacité et tremblement animés.
+- ✅ Trajectoire de mouvement affichée.
+- ✅ Cycles et répétition, inversion, changement de vitesse, décalage temporel.
+- 🟡 Courbes de Bézier : 5 profils d'interpolation au lieu d'un éditeur de courbes.
+- ⛔ Animation sur chemin, axe Z.
 
 ### 14. Animation traditionnelle
+- ✅ Poses principales et intermédiaires, image par image, pelure d'oignon réglable, duplication, expositions.
+- ✅ Intervalles par morphing (traits appariés).
+- ✅ Numérisation et **vectorisation** des dessins papier.
+- 🟡 Feuilletage : défilement dans l'en-tête de la timeline.
+- ⛔ Shift & Trace.
 
-| État | Éléments |
-|---|---|
-| ✅ | Poses principales et intermédiaires, image par image, pelure d'oignon réglable (avant / après), duplication, gestion des expositions |
-| 🟡 | Numérisation de dessins papier (import photo en calque de référence, sans vectorisation) |
-| 🔜 L2 | Feuilletage rapide (flipping), Shift & Trace, calque de nettoyage (clean-up) dédié |
-| 🔜 L3 | Vectorisation des dessins numérisés |
-| ⛔ | Morphing entre dessins |
-
-### 15. Compositing professionnel
-
-| État | Éléments |
-|---|---|
-| ✅ | Composition des calques, transparence et canal alpha (export PNG transparent) |
-| 🔜 L3 | Modes de fusion simples (produit, superposition), masque de découpe d'un calque par un autre |
-| ⛔ | Vue nodale, Deep Image, Cryptomatte, passes de rendu, OpenFX |
+### 15. Compositing
+- ✅ Composition des calques, transparence et alpha.
+- ✅ Modes de fusion : produit, écran, incrustation, assombrir, éclaircir, addition.
+- ✅ Masque de découpe par le calque du dessous.
+- ⛔ Vue nodale, Deep Image, Cryptomatte, passes, OpenFX.
 
 ### 16. Effets visuels
+- ✅ Lueur / halo (couleur réglable), ombre portée, flou.
+- ✅ Teinte, saturation, luminosité, contraste ; variantes jour / nuit.
+- ✅ Fondu par opacité animée.
+- ⛔ Profondeur de champ, ondulation.
 
-| État | Éléments |
-|---|---|
-| 🔜 L3 | Flou, lueur / halo, ombre portée, correction teinte / saturation / contraste, fondu |
-| ⛔ | Profondeur de champ, ondulation et déplacement avancés |
-
-### 17. Systèmes de particules
-
-| État | Éléments |
-|---|---|
-| 🔜 L3 | Préréglages pluie, neige, étincelles, poussière (gravité, vitesse, durée de vie, taille) |
-| ⛔ | Fumée et feu simulés, fragmentation d'images |
+### 17. Particules
+- ✅ Pluie, neige, étincelles, poussière, bulles, confettis, fumée, flammes.
+- ✅ Débit, vitesse, direction, dispersion, gravité, vent, taille, durée de vie, couleur.
+- ✅ Simulation déterministe : identique en lecture et à l'export.
+- ⛔ Sprites personnalisés, fragmentation d'image.
 
 ### 18. Caméra et 3D
-
-| État | Éléments |
-|---|---|
-| 🔜 L3 | Caméra 2D animée (zoom, panoramique, travelling, rotation, tremblement), parallaxe multiplan |
-| ⛔ | Import 3D (FBX, USD, OBJ, Alembic), vues 3D, moteurs de rendu externes |
+- ✅ Caméra virtuelle : zoom, panoramique, travelling, rotation, tremblement.
+- ✅ Multiplan et parallaxe par profondeur de calque.
+- ⛔ Import 3D, vues 3D.
 
 ### 19. Dessin numérique
-
-| État | Éléments |
-|---|---|
-| ✅ | Vectoriel, pinceau, pression, variation d'épaisseur, variation d'opacité (par trait), lissage, gomme, lignes droites, rectangles, ellipses |
-| 🔜 L2 | Polylignes, courbes, insertion de texte, guides et grille |
-| 🔜 L3 | Bitmap, pinceaux texturés, pinceaux personnalisés, tampons |
-| ⛔ | Outils de perspective avancés |
+- ✅ Vectoriel, pinceau, crayon (grain), marqueur, aérographe.
+- ✅ Pression, épaisseur, opacité, lissage, gomme.
+- ✅ Lignes, polylignes, rectangles, ellipses, texte (8 polices).
+- 🟡 Guides : grille, tiers, zones de sécurité.
+- ⛔ Bitmap pur, pinceaux personnalisés, tampons, perspective.
 
 ### 20. Modification des dessins
+- ✅ Sélection (toucher ou lasso) et sélection multiple.
+- ✅ Déplacer, pivoter, redimensionner, retourner H/V.
+- ✅ Copier, couper, coller, dupliquer, ordre d'empilement.
+- ✅ Couleur, épaisseur et style d'une sélection.
+- ⛔ Édition point par point, lignes centrales.
 
-| État | Éléments |
-|---|---|
-| 🟡 | Déplacement, rotation et redimensionnement au niveau du calque |
-| 🔜 L2 | Sélection (lasso) et sélection multiple de traits, déplacer / pivoter / redimensionner / retourner une sélection, copier-couper-coller, épaisseur et opacité d'un trait existant |
-| ⛔ | Lignes centrales, édition de points vectoriels, correction de perspective |
+### 21. Colorisation
+- ✅ Pot de peinture multi-traits avec **fermeture des trous**, zones avec trous (yeux…).
+- ✅ Modification des zones peintes, séparation trait / remplissage.
+- ✅ Dégradés linéaire et radial.
+- ✅ Palettes par projet et palette partagée entre projets, **remplacement global** d'une couleur, pipette, code hexadécimal.
+- ⛔ Remplissage texturé.
 
-### 21. Colorisation et peinture
+### 22. Calques
+- ✅ Dessin, image, caméra, particules.
+- ✅ Hiérarchies, masquage, verrouillage, réorganisation, opacité, fusion, effets.
+- ✅ Piste son.
+- ⛔ Sous-calques Line / Colour / Overlay / Underlay.
 
-| État | Éléments |
-|---|---|
-| ✅ | Remplissage de formes fermées, séparation trait / remplissage, création de palette, pipette, couleurs unies, code hexadécimal (charte graphique) |
-| 🔜 L2 | Fermeture des espaces entre traits, remplacement global d'une couleur, palettes partagées entre projets |
-| 🔜 L3 | Dégradés linéaires et radiaux, variantes jour / nuit |
-| ⛔ | Remplissage texturé |
+### 23. Temps
+- ✅ Timeline / feuille d'exposition, images clés, cadence, ajout et suppression.
+- ✅ Prolongement des expositions, décalage, duplication et répétition de séquences.
+- ✅ Repères temporels, marquage des dessins substitués, lecture en boucle, image par image.
+- 🟡 Éditeur de courbes : profils d'interpolation.
 
-### 22. Gestion des calques
-
-| État | Éléments |
-|---|---|
-| ✅ | Calques de dessin, calques image (sous-couche), masquage, verrouillage, réorganisation, opacité, transformation par calque (équivalent du peg) |
-| 🔜 L2 | Groupes et hiérarchies, calque son |
-| 🔜 L3 | Calque caméra, calques d'effets, sous-calques Line / Colour / Overlay / Underlay |
-
-### 23. Gestion du temps
-
-| État | Éléments |
-|---|---|
-| ✅ | Timeline / feuille d'exposition, images clés, cadence, ajout et suppression d'images, prolongement des expositions, lecture en boucle, lecture image par image, aperçu |
-| 🔜 L2 | Repères temporels, marquage des dessins (clé / intervalle), duplication et décalage de séquences |
-| 🔜 L3 | Éditeur de courbes simplifié |
-
-### 24. Audio et synchronisation labiale
-
-| État | Éléments |
-|---|---|
-| 🔜 L2 | Import d'un fichier audio (voix ou musique), forme d'onde, son pendant la lecture et dans l'export MP4, lip-sync manuel (bouches par phonème) |
-| ⛔ | Détection automatique des phonèmes, multipiste avancé, export WAV |
+### 24. Audio et lip-sync
+- ✅ Import audio, forme d'onde, décalage, volume.
+- ✅ Lip-sync manuel (bouches A–X) et automatique approximatif (par le volume).
+- ✅* Lecture synchronisée, son intégré au MP4.
+- ⛔ Multipiste, détection phonétique, export WAV.
 
 ### 25. Texte et motion design
+- ✅ Titres, polices, tailles, couleur, rotation.
+- ✅ Apparition lettre par lettre, génériques et logos animés par clés.
 
-| État | Éléments |
-|---|---|
-| 🟡 | Animation de logos et pictogrammes dessinés, avec des clés |
-| 🔜 L2 | Insertion de texte (police, taille, couleur), texte animé, titres et génériques |
-| ⛔ | Typographie cinétique avancée |
+### 26. IA (Ember)
+- ⛔ Pas sur l'appareil. Option future : un service en ligne facultatif, sous réserve de confidentialité.
 
-### 26. Intelligence artificielle (Ember)
+### 27. Automatisation
+- 🟡 Format ouvert JSON (.ppa) et bibliothèque JSON, exploitables par des scripts externes.
+- ⛔ Console de scripts.
 
-| État | Éléments |
-|---|---|
-| ⛔ (sur l'appareil) | Masquage IA, extension d'image, agrandissement, effacement et remplissage génératifs |
-
-Option future : un service en ligne facultatif (agrandissement, détourage). Il faudra alors traiter la confidentialité et le coût des données.
-
-### 27. Automatisation et scripts
-
-| État | Éléments |
-|---|---|
-| 🟡 | Format de projet ouvert en JSON (.ppa), modifiable par un programme externe |
-| ⛔ | Console JS / Python, SDK, plugins |
-
-### 28. Importation
-
-| État | Éléments |
-|---|---|
-| ✅ | Images PNG / JPEG / BMP / WebP de la galerie, projets .ppa |
-| 🔜 L2 | Fichiers audio (MP3, M4A, WAV) |
-| ⛔ | PSD avec calques, AI / PDF, 3D, Storyboard Pro |
+### 28. Import
+- ✅ Images (PNG, JPEG, WebP…), audio (MP3, M4A, WAV selon le téléphone), projets .ppa, éléments de bibliothèque.
+- ⛔ PSD, AI, 3D.
 
 ### 29. Bibliothèques
-
-| État | Éléments |
-|---|---|
-| 🟡 | Palettes par projet, duplication de projets comme modèles |
-| 🔜 L3 | Bibliothèque de personnages, accessoires, décors, poses et sons, partagée entre projets |
+- ✅ Personnages, accessoires, décors, effets, avec leur rig complet ; poses ; palettes partagées ; partage entre projets.
 
 ### 30. Rendu et export
+- ✅ HD / Full HD, horizontal / vertical / carré.
+- ✅ GIF animé (encodeur intégré, vérifié par décodage).
+- ✅ Séquences PNG avec transparence, planche de sprites + JSON.
+- ✅* MP4 H.264 avec son.
+- ⛔ 4K, ProRes, MOV, EXR, rendu par lots.
 
-| État | Éléments |
-|---|---|
-| ✅ | HD / Full HD, horizontal / vertical / carré, H.264 MP4, séquences PNG avec transparence, image PNG unique, partage direct |
-| 🔜 L2 | GIF animé |
-| 🔜 L3 | Planches de sprites (sprite sheets), JSON d'animation |
-| ⛔ | 4K/8K sur mobile (limite de l'encodeur), ProRes, MOV, DPX, EXR, TGA, SWF, rendu par lots |
-
-### 31. Production collaborative
-
-| État | Éléments |
-|---|---|
-| 🟡 | Export et import de projets .ppa (transfert entre appareils, WhatsApp, e-mail) |
-| ⛔ | Serveur, utilisateurs, droits, files de rendu |
+### 31. Collaboration
+- 🟡 Export et import de projets .ppa, bibliothèque locale.
+- ⛔ Serveur multi-utilisateur.
 
 ### 32. Interface
+- ✅ Page d'accueil des projets, outils contextuels, annuler / rétablir (40 niveaux), sauvegarde automatique.
+- ✅ Zoom, **rotation** et **miroir** de la vue, grille, plein écran, préférences, portrait et paysage.
+- ⛔ Panneaux personnalisables, raccourcis clavier.
 
-| État | Éléments |
-|---|---|
-| ✅ | **Page d'accueil avec les projets** (vignettes, création rapide par format, renommer, dupliquer, exporter, importer, supprimer), annulation / rétablissement, sauvegarde automatique, zoom, navigation entre images, préférences (pelure d'oignon, stylet uniquement), interface portrait et paysage |
-| 🔜 L2 | Rotation de la zone de dessin, affichage miroir, grille et guides, plein écran |
-| ⛔ | Panneaux et fenêtres personnalisables, raccourcis clavier configurables (prévus si une version tablette avec clavier est demandée) |
+## Recette sur appareil réel (à faire avant diffusion)
 
-## Recommandation pour le lot 2
+1. **Export MP4 720p et 1080p avec une voix off.** Vérifier sur 2 ou 3 téléphones (dont un d'entrée de gamme) que le son est bien synchronisé.
+2. **Lecture avec son dans l'éditeur.** Vérifier qu'elle démarre bien depuis une image au milieu de l'animation.
+3. **Lip-sync automatique sur une vraie voix**, puis ajustement à la main.
+4. **Performance** :
+   - 10 calques ;
+   - 300 particules ;
+   - effets de lueur.
 
-Ordre proposé, selon l'utilité pour les formations et la production institutionnelle :
-
-1. **Sélection et transformation de traits, copier / coller.** C'est le manque le plus visible à l'usage.
-2. **Texte** : titres, sous-titres, génériques, utiles pour la communication publique.
-3. **Son et lip-sync manuel** : voix off dans l'export MP4, personnages qui parlent.
-4. **Pivot réglable et parenté de calques** : vrai cut-out (bras, avant-bras, main).
-5. **Export GIF**, **rotation et miroir de la vue**, **grille et guides**.
+   Vérifier la fluidité de la lecture, puis réduire le débit des particules si besoin.

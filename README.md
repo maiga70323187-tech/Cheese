@@ -6,33 +6,51 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 | Accueil | Éditeur (portrait) | Éditeur (paysage) |
 |---|---|---|
-| <img src="docs/captures/home_portrait.png" width="220"> | <img src="docs/captures/ui_portrait.png" width="220"> | <img src="docs/captures/ui_landscape.png" width="440"> |
+| <img src="docs/captures/home_portrait.png" width="220"> | <img src="docs/captures/ui_advanced.png" width="220"> | <img src="docs/captures/ui_landscape.png" width="440"> |
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-1.1.0.apk`](dist/PixelProAnim-1.1.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-2.0.0.apk`](dist/PixelProAnim-2.0.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
 
-## Fonctions
+## Fonctions (v2.0.0)
 
-- **Page d'accueil « Mes projets »** :
-  - vignettes (aperçu de l'image 1), format, durée et date de modification ;
-  - « Nouveau projet » (nom, format, cadence, durée, fond) ou **démarrage rapide** en un geste (YouTube 16:9, Reels 9:16, Carré, Post 4:5, HD 720p) ;
-  - appui long ou ⋮ sur un projet : ouvrir, renommer, dupliquer, **exporter / partager (.ppa)**, supprimer ;
-  - « Importer » : récupérer un projet .ppa reçu par WhatsApp, e-mail ou clé USB.
-- **Dessin vectoriel** : pinceau à main levée avec lissage et pression du stylet, ligne, rectangle, ellipse, gomme, remplissage des formes fermées, pipette.
+- **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
+- **Dessin** :
+  - pinceau vectoriel (pression du stylet, lissage) avec 4 styles : lisse, crayon, marqueur, aérographe ;
+  - ligne, polyligne, rectangle, ellipse ;
+  - texte en 8 polices, avec apparition lettre par lettre ;
+  - gomme, pipette.
+- **Sélection** (toucher ou lasso) : déplacer, pivoter, redimensionner, miroir, copier / couper / coller, ordre, couleur, épaisseur et style.
+- **Peinture** :
+  - pot de peinture multi-traits qui ferme les petits trous et gère les zones avec trous ;
+  - dégradés linéaire et radial ;
+  - remplacement global d'une couleur ;
+  - palette partagée entre projets.
 - **Timeline / feuille d'exposition** :
-  - calques (afficher, verrouiller, opacité, ordre, duplication) ;
-  - dessins maintenus sur plusieurs images ;
-  - boutons ＋ Vide, ⧉ Dupliquer, ⇥ +1, ⇤ −1.
-- **Pelure d'oignon** : dessins précédents en rouge, suivants en vert, de 0 à 5 de chaque côté.
-- **Animation par clés** (cut-out) : déplacer, pivoter ou agrandir un calque. Les clés ◆ sont interpolées, avec une option d'accélération / décélération.
-- **Rotoscopie** : import d'une photo ou d'une image en calque de référence.
-- **Formats** : 16:9, 9:16 (Reels / TikTok / Statut), 1:1, 4:5, 720p, avec une cadence de 8 à 30 i/s et un fond blanc, noir ou d'incrustation (vert / bleu).
-- **Export** : vidéo MP4 (720p / 1080p) dans *Films/PixelProAnim*, séquence PNG avec ou sans fond transparent, image unique, partage direct.
-- Annuler / rétablir (40 niveaux), sauvegarde automatique, plusieurs projets.
-- Mode « stylet uniquement » : le doigt déplace la vue (anti-paume).
+  - expositions, pelure d'oignon, repères 🚩 ;
+  - substitution de dessins nommés ;
+  - opérations sur une plage : répéter, inverser, vitesse, décaler, intervalles automatiques par morphing.
+- **Animation par clés** : position, rotation, échelle, opacité, tremblement, avec 5 interpolations, l'éditeur de clé numérique et la trajectoire affichée.
+- **Rig cut-out** : parenté des calques (bras → avant-bras → main), pivots réglables, **os de déformation**, bibliothèque de poses.
+- **Son et parole** : import d'une voix ou d'une musique, forme d'onde, décalage, volume, lip-sync manuel (bouches A–X) ou automatique.
+- **Mise en scène** : caméra animée (cadrage, zoom, rotation, tremblement), parallaxe par profondeur de calque.
+- **Effets** :
+  - modes de fusion, masques de découpe ;
+  - lueur, ombre portée, flou, teinte / saturation / luminosité / contraste ;
+  - **particules** : pluie, neige, étincelles, poussière, bulles, confettis, fumée, flammes.
+- **Rotoscopie et papier** : calque image de référence et **vectorisation** d'un dessin numérisé.
+- **Bibliothèque** : personnages, accessoires et décors (avec leur rig), poses.
+- **Export** :
+  - MP4 avec le son ;
+  - **GIF animé** ;
+  - séquence PNG (fond transparent possible) ;
+  - **planche de sprites** + JSON ;
+  - image unique.
+- **Vue** : zoom, rotation, miroir, grille et zones de sécurité, plein écran, interface portrait et paysage.
+
+> À valider sur téléphone réel avant diffusion : l'export MP4 (avec son) et la lecture du son. Ils dépendent des codecs de l'appareil. La recette est décrite dans [docs/cahier-des-charges-couverture.md](docs/cahier-des-charges-couverture.md).
 
 ## Gestes
 
@@ -47,7 +65,7 @@ Prérequis : JDK 17 ou plus, SDK Android (plateforme 34).
 
 ```bash
 ./gradlew assembleRelease        # APK dans app/build/outputs/apk/release/
-./gradlew testReleaseUnitTest    # 15 tests (Robolectric, rendu natif)
+./gradlew testReleaseUnitTest    # 32 tests (Robolectric, rendu natif)
 ```
 
 Le workflow GitHub Actions `.github/workflows/build-apk.yml` recompile l'APK à chaque push. L'APK est téléchargeable dans l'onglet *Actions*, rubrique *Artifacts*.

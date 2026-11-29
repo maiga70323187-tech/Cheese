@@ -12,6 +12,7 @@ import android.widget.TextView
 import com.pixelpro.anim.ui.CanvasView
 import com.pixelpro.anim.ui.TimelineView
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -35,6 +36,58 @@ class UiScreenshotTest {
     @Test
     @Config(qualifiers = "w840dp-h400dp-land-xhdpi")
     fun landscapeWorkflow() = runWorkflow("ui_landscape.png")
+
+    @Test
+    @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
+    fun advancedWorkflow() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        ShadowDialog.getLatestDialog()?.dismiss()
+        idle()
+        val root = a.window.decorView
+        val cv = find(root, CanvasView::class.java)!!
+        val w = cv.width.toFloat()
+        val h = cv.height.toFloat()
+        // Rectangle coupé en deux par une ligne, puis peinture de la zone de gauche (multi-traits)
+        click(root, "▭")
+        drag(cv, w * 0.15f, h * 0.38f, w * 0.85f, h * 0.62f)
+        click(root, "╱")
+        drag(cv, w * 0.5f, h * 0.30f, w * 0.5f, h * 0.70f)
+        click(root, "🪣")
+        tap(cv, w * 0.3f, h * 0.5f)
+        val d = a.editor.layer!!.drawingAt(0)!!
+        assertTrue("zone peinte attendue", d.strokes.any { it.kind == com.pixelpro.anim.model.ShapeKind.REGION })
+        // Texte
+        click(root, "T\n")
+        tap(cv, w * 0.2f, h * 0.33f)
+        val dlg = ShadowDialog.getLatestDialog() as android.app.AlertDialog
+        find(dlg.window!!.decorView, android.widget.EditText::class.java)!!.setText("PixelPro")
+        dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        idle()
+        assertTrue(d.strokes.any { it.text == "PixelPro" })
+        // Particules (neige) + caméra
+        click(root, "✨")
+        shadowOf(ShadowDialog.getLatestDialog() as android.app.AlertDialog).clickOnItem(1)
+        idle()
+        assertTrue(a.editor.project.layers.any { it.type == com.pixelpro.anim.model.LayerType.PARTICLES })
+        click(root, "🎥 Caméra")
+        assertNotNull(a.editor.project.camera)
+        // Sélection au lasso sur le calque de dessin
+        a.editor.selectLayer(0)
+        click(root, "⬚")
+        val t = SystemClock.uptimeMillis()
+        val pts = listOf(0.1f to 0.25f, 0.9f to 0.25f, 0.9f to 0.75f, 0.1f to 0.75f, 0.1f to 0.26f)
+        ev(cv, MotionEvent.ACTION_DOWN, w * pts[0].first, h * pts[0].second, t, t)
+        var k = 1
+        for ((x, y) in pts.drop(1)) for (i in 1..8) {
+            val (px, py) = pts[pts.indexOf(x to y) - 1]
+            ev(cv, MotionEvent.ACTION_MOVE, w * (px + (x - px) * i / 8f), h * (py + (y - py) * i / 8f), t, t + 16L * k++)
+        }
+        ev(cv, MotionEvent.ACTION_UP, w * 0.1f, h * 0.26f, t, t + 16L * k)
+        idle()
+        assertTrue("sélection attendue", a.editor.hasSelection())
+        assertNotNull(findText(root, "↔ Miroir"))
+        snapshot(a, "ui_advanced.png")
+    }
 
     private fun runWorkflow(shot: String) {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
