@@ -48,16 +48,16 @@ class UiScreenshotTest {
         val w = cv.width.toFloat()
         val h = cv.height.toFloat()
         // Rectangle coupé en deux par une ligne, puis peinture de la zone de gauche (multi-traits)
-        click(root, "▭")
+        shape(root, "Rectangle")
         drag(cv, w * 0.15f, h * 0.38f, w * 0.85f, h * 0.62f)
-        click(root, "╱")
+        shape(root, "Ligne")
         drag(cv, w * 0.5f, h * 0.30f, w * 0.5f, h * 0.70f)
-        click(root, "🪣")
+        click(root, "Remplir")
         tap(cv, w * 0.3f, h * 0.5f)
         val d = a.editor.layer!!.drawingAt(0)!!
         assertTrue("zone peinte attendue", d.strokes.any { it.kind == com.pixelpro.anim.model.ShapeKind.REGION })
         // Texte
-        click(root, "T\n")
+        click(root, "Texte")
         tap(cv, w * 0.2f, h * 0.33f)
         val dlg = ShadowDialog.getLatestDialog() as android.app.AlertDialog
         find(dlg.window!!.decorView, android.widget.EditText::class.java)!!.setText("PixelPro")
@@ -65,15 +65,17 @@ class UiScreenshotTest {
         idle()
         assertTrue(d.strokes.any { it.text == "PixelPro" })
         // Particules (neige) + caméra
-        click(root, "✨")
+        click(root, "Menu")
+        clickInDialog("Particules")
         shadowOf(ShadowDialog.getLatestDialog() as android.app.AlertDialog).clickOnItem(1)
         idle()
         assertTrue(a.editor.project.layers.any { it.type == com.pixelpro.anim.model.LayerType.PARTICLES })
-        click(root, "🎥 Caméra")
+        click(root, "Menu")
+        clickInDialog("Caméra")
         assertNotNull(a.editor.project.camera)
         // Sélection au lasso sur le calque de dessin
         a.editor.selectLayer(0)
-        click(root, "⬚")
+        click(root, "Sélection")
         val t = SystemClock.uptimeMillis()
         val pts = listOf(0.1f to 0.25f, 0.9f to 0.25f, 0.9f to 0.75f, 0.1f to 0.75f, 0.1f to 0.26f)
         ev(cv, MotionEvent.ACTION_DOWN, w * pts[0].first, h * pts[0].second, t, t)
@@ -107,20 +109,21 @@ class UiScreenshotTest {
         // 1. Pinceau : un cercle à main levée (balle)
         circle(cv, cx - w * 0.25f, cy, h * 0.12f)
         // 2. Remplir l'intérieur
-        click(root, "🪣")
+        click(root, "Remplir")
         tap(cv, cx - w * 0.25f, cy)
         // 3. Rectangle (sol)
-        click(root, "▭")
+        shape(root, "Rectangle")
         drag(cv, w * 0.12f, h * 0.72f, w * 0.88f, h * 0.80f)
         // 4. Image suivante en duplication puis déplacement de la balle (gomme + redessin)
-        click(root, "⧉")
-        click(root, "✏️")
+        click(root, "Dupliquer l'image")
+        click(root, "Pinceau")
         circle(cv, cx, cy - h * 0.12f, h * 0.12f)
-        click(root, "⧉")
+        click(root, "Dupliquer l'image")
         circle(cv, cx + w * 0.22f, cy, h * 0.12f)
         // 5. Nouveau calque + ligne
-        click(root, "＋ Calque")
-        click(root, "╱")
+        click(root, "Menu")
+        clickInDialog("Nouveau calque")
+        shape(root, "Ligne")
         drag(cv, w * 0.15f, h * 0.2f, w * 0.85f, h * 0.25f)
         idle()
         snapshot(a, shot)
@@ -134,6 +137,25 @@ class UiScreenshotTest {
         return null
     }
 
+    private fun findClickable(v: View, prefix: String): View? {
+        val t = (v as? TextView)?.text?.toString() ?: ""
+        if (v.isClickable && v.visibility == View.VISIBLE && (t.startsWith(prefix) || v.contentDescription?.toString()?.startsWith(prefix) == true)) return v
+        if (v is ViewGroup && v.visibility == View.VISIBLE) for (i in 0 until v.childCount) findClickable(v.getChildAt(i), prefix)?.let { return it }
+        return null
+    }
+
+    /** Choisit une forme : directement dans la pastille si elle est affichée, sinon via le bouton Formes. */
+    private fun shape(root: View, name: String) {
+        if (findClickable(root, name) == null) click(root, "Formes")
+        click(root, name)
+    }
+
+    private fun clickInDialog(prefix: String) {
+        val d = ShadowDialog.getLatestDialog() ?: error("Aucun panneau ouvert")
+        (findClickable(d.window!!.decorView, prefix) ?: error("Entrée introuvable : $prefix")).performClick()
+        idle()
+    }
+
     private fun findText(v: View, prefix: String): TextView? {
         if (v is TextView && v.text.toString().startsWith(prefix)) return v
         if (v is ViewGroup) for (i in 0 until v.childCount) findText(v.getChildAt(i), prefix)?.let { return it }
@@ -141,7 +163,7 @@ class UiScreenshotTest {
     }
 
     private fun click(root: View, prefix: String) {
-        val b = findText(root, prefix) ?: error("Bouton introuvable : $prefix")
+        val b = findClickable(root, prefix) ?: error("Bouton introuvable : $prefix")
         b.performClick()
         idle()
     }
@@ -183,6 +205,7 @@ class UiScreenshotTest {
 
     private fun snapshot(a: Activity, name: String) {
         val root = a.window.decorView
+        find(root, com.pixelpro.anim.ui.FrameStripView::class.java)?.renderNow()
         val b = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(b))
         val dir = File("build/screens").apply { mkdirs() }

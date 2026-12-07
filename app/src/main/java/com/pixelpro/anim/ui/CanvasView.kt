@@ -482,7 +482,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     private fun renderCache(bmp: Bitmap) {
         val cc = Canvas(bmp)
-        cc.drawColor(0xFF0E0F13.toInt())
+        cc.drawColor(Theme.BG)
         val p = editor.project
         cc.save()
         cc.concat(viewM)

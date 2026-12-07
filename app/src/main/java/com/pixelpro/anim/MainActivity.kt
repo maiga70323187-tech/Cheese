@@ -21,6 +21,7 @@ import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -41,7 +42,12 @@ import com.pixelpro.anim.model.ProjectIO
 import com.pixelpro.anim.data.ProjectRepository
 import com.pixelpro.anim.ui.CanvasView
 import com.pixelpro.anim.ui.DialogHost
+import com.pixelpro.anim.ui.ColorWheelView
 import com.pixelpro.anim.ui.EditorDialogs
+import com.pixelpro.anim.ui.FrameStripView
+import com.pixelpro.anim.ui.Icons
+import com.pixelpro.anim.ui.Sheet
+import com.pixelpro.anim.ui.Theme
 import com.pixelpro.anim.ui.ProjectDialogs
 import com.pixelpro.anim.ui.TimelineView
 import java.io.File
@@ -53,7 +59,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost {
+class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripView.Host, DialogHost {
 
     override lateinit var editor: Editor
     override val activity: Activity get() = this
@@ -62,19 +68,18 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
     private var contextScroll: View? = null
     private var contextKey = ""
     private var fullscreen = false
-    private val topBars = ArrayList<View>()
+    private val uiBars = ArrayList<View>()
+    private val iconViews = HashMap<String, ImageView>()
     private var player: android.media.MediaPlayer? = null
     private var canvasView: CanvasView? = null
     private var timeline: TimelineView? = null
-    private val toolButtons = HashMap<Tool, TextView>()
+    private var strip: FrameStripView? = null
+    private var optionsPanel: View? = null
+    private var optionsVisible = false
     private var frameLabel: TextView? = null
-    private var playBtn: TextView? = null
-    private var onionBtn: TextView? = null
-    private var colorSwatch: View? = null
-    private var paletteBox: LinearLayout? = null
-    private var paletteColumns = 0
-    private var paletteKey = 0
-    private var timelineVisible = true
+    private var colorDot: View? = null
+    private var sizeDot: View? = null
+    private var timelineVisible = false
     private var currentToast: Toast? = null
     private val handler = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("pixelpro_anim", MODE_PRIVATE) }
@@ -122,7 +127,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         editor.onionPrev = prefs.getInt("onionPrev", 2)
         editor.onionNext = prefs.getInt("onionNext", 1)
         editor.stylusOnly = prefs.getBoolean("stylusOnly", false)
-        timelineVisible = prefs.getBoolean("timelineVisible", true)
+        timelineVisible = prefs.getBoolean("timelineVisible2", false)
     }
 
     private fun savePrefs() {
@@ -135,7 +140,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
             .putInt("onionPrev", editor.onionPrev)
             .putInt("onionNext", editor.onionNext)
             .putBoolean("stylusOnly", editor.stylusOnly)
-            .putBoolean("timelineVisible", timelineVisible)
+            .putBoolean("timelineVisible2", timelineVisible)
             .apply()
     }
 
@@ -187,83 +192,319 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
     }
 
     // ------------------------------------------------------------------ Interface
+    //
+    // Direction artistique « carnet à feuilleter » : fond sombre et plat, icônes au trait, un seul accent.
+    //  ┌ barre du haut : retour · annuler · rétablir ······ dupliquer l'image · pelure · ⋮
+    //  ├ outils : pinceau · gomme · lasso · remplir · texte · formes · plus ··· taille · couleur
+    //  ├ feuille (+ pastille flottante d'options de l'outil)
+    //  ├ (timeline pro des calques, sur demande)
+    //  ├ transport : son ··· ⏮ ◀ ▶ ▶ ⏭ ··· n° d'image · calques · plein écran
+    //  └ bande d'images (miniatures numérotées, « + »)
+
+    private val shapeTools = listOf(Tool.LINE, Tool.POLYLINE, Tool.RECT, Tool.ELLIPSE)
+    private val extraTools = listOf(Tool.TRANSFORM, Tool.BONE, Tool.PICKER, Tool.STAMP)
+    private var lastShape = Tool.RECT
+
+    private fun toolIcon(t: Tool) = when (t) {
+        Tool.SELECT -> "lasso"; Tool.BRUSH -> "brush"; Tool.ERASER -> "eraser"; Tool.LINE -> "line"
+        Tool.POLYLINE -> "polyline"; Tool.RECT -> "rect"; Tool.ELLIPSE -> "ellipse"; Tool.TEXT -> "text"
+        Tool.FILL -> "fill"; Tool.PICKER -> "picker"; Tool.TRANSFORM -> "transform"; Tool.STAMP -> "stamp"
+        Tool.BONE -> "bone"
+    }
 
     private fun buildUi() {
         stopPlayback()
         editor.clearListeners()
-        toolButtons.clear()
-        topBars.clear()
-        paletteKey = 0
+        iconViews.clear()
+        uiBars.clear()
         contextKey = ""
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val cv = CanvasView(this, editor).also { it.host = this }
         val tl = TimelineView(this, editor).also { it.host = this }
+        val fs = FrameStripView(this, editor).also { it.host = this }
         canvasView = cv
         timeline = tl
-        val root = if (landscape) buildLandscape(cv, tl) else buildPortrait(cv, tl)
+        strip = fs
+        val root = if (landscape) buildLandscape(cv, tl, fs) else buildPortrait(cv, tl, fs)
         tl.visibility = if (timelineVisible) View.VISIBLE else View.GONE
-        topBars.forEach { it.visibility = if (fullscreen) View.GONE else View.VISIBLE }
+        applyFullscreen()
         setContentView(root)
         editor.addListener { refreshUi() }
         refreshUi()
     }
 
-    private fun buildPortrait(cv: CanvasView, tl: TimelineView): View {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
-        val tb = toolBar(false)
-        val ob = optionsBar(false)
-        topBars.add(tb); topBars.add(ob)
-        root.addView(tb, LinearLayout.LayoutParams(MATCH, WRAP))
-        root.addView(ob, LinearLayout.LayoutParams(MATCH, WRAP))
-        root.addView(contextBarView(), LinearLayout.LayoutParams(MATCH, WRAP))
-        root.addView(cv, LinearLayout.LayoutParams(MATCH, 0, 1f))
-        root.addView(actionBar(), LinearLayout.LayoutParams(MATCH, WRAP))
+    private fun buildPortrait(cv: CanvasView, tl: TimelineView, fs: FrameStripView): View {
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Theme.BAR) }
+        val top = topBar()
+        val tools = toolBar(vertical = false)
+        uiBars.add(top); uiBars.add(tools)
+        root.addView(top, LinearLayout.LayoutParams(MATCH, px(48)))
+        root.addView(tools, LinearLayout.LayoutParams(MATCH, px(54)))
+        root.addView(optionsPanelView(), LinearLayout.LayoutParams(MATCH, WRAP))
+        root.addView(canvasArea(cv), LinearLayout.LayoutParams(MATCH, 0, 1f))
         root.addView(tl, LinearLayout.LayoutParams(MATCH, px(150)))
+        root.addView(transportBar(), LinearLayout.LayoutParams(MATCH, px(44)))
+        root.addView(fs, LinearLayout.LayoutParams(MATCH, px(68)))
         return root
     }
 
-    private fun buildLandscape(cv: CanvasView, tl: TimelineView): View {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(BG) }
-        val tb = toolBar(true)
-        topBars.add(tb)
-        root.addView(tb, LinearLayout.LayoutParams(WRAP, MATCH))
+    private fun buildLandscape(cv: CanvasView, tl: TimelineView, fs: FrameStripView): View {
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Theme.BAR) }
+        val top = topBar()
+        uiBars.add(top)
+        root.addView(top, LinearLayout.LayoutParams(MATCH, px(44)))
+        val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val rail = toolBar(vertical = true)
+        uiBars.add(rail)
+        body.addView(rail, LinearLayout.LayoutParams(px(56), MATCH))
         val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        center.addView(contextBarView(), LinearLayout.LayoutParams(MATCH, WRAP))
-        center.addView(cv, LinearLayout.LayoutParams(MATCH, 0, 1f))
-        center.addView(actionBar(), LinearLayout.LayoutParams(MATCH, WRAP))
-        center.addView(tl, LinearLayout.LayoutParams(MATCH, px(120)))
-        root.addView(center, LinearLayout.LayoutParams(0, MATCH, 1f))
-        val ob = optionsBar(true)
-        topBars.add(ob)
-        root.addView(ob, LinearLayout.LayoutParams(px(160), MATCH))
+        center.addView(optionsPanelView(), LinearLayout.LayoutParams(MATCH, WRAP))
+        center.addView(canvasArea(cv), LinearLayout.LayoutParams(MATCH, 0, 1f))
+        center.addView(tl, LinearLayout.LayoutParams(MATCH, px(112)))
+        body.addView(center, LinearLayout.LayoutParams(0, MATCH, 1f))
+        root.addView(body, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        root.addView(transportBar(), LinearLayout.LayoutParams(MATCH, px(40)))
+        root.addView(fs, LinearLayout.LayoutParams(MATCH, px(58)))
         return root
     }
 
-    private fun contextBarView(): View {
+    /** Bouton icône (sans texte) ; le nom sert d'info-bulle et d'accessibilité. */
+    private fun iconBtn(id: String, icon: String, desc: String, sizeDp: Int = 40, onLong: (() -> Unit)? = null, onClick: () -> Unit) =
+        ImageView(this).apply {
+            setImageDrawable(Icons.IconDrawable(icon, Theme.ICON, px(22)))
+            scaleType = ImageView.ScaleType.CENTER
+            contentDescription = desc
+            tooltipText = desc
+            isClickable = true
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, Theme.round(Color.WHITE, 10 * dp))
+            setOnClickListener { onClick() }
+            onLong?.let { l -> setOnLongClickListener { l(); true } }
+            layoutParams = LinearLayout.LayoutParams(px(sizeDp), px(sizeDp)).apply { setMargins(px(2), px(2), px(2), px(2)) }
+            iconViews[id] = this
+        }
+
+    /** État visuel d'un bouton icône : actif (fond accent), allumé (icône accent) ou neutre. */
+    private fun styleIcon(id: String, selected: Boolean, lit: Boolean = false, icon: String? = null) {
+        val v = iconViews[id] ?: return
+        val dr = v.drawable as? Icons.IconDrawable
+        val name = icon ?: dr?.name ?: return
+        val color = when { selected -> Theme.ON_ACCENT; lit -> Theme.ACCENT; else -> Theme.ICON }
+        if (dr == null || dr.name != name || dr.color != color) v.setImageDrawable(Icons.IconDrawable(name, color, px(22)))
+        v.background = if (selected) Theme.round(Theme.ACCENT, 10 * dp)
+        else android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, Theme.round(Color.WHITE, 10 * dp))
+    }
+
+    private fun spacer() = View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
+
+    private fun topBar(): View {
         val ll = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(px(3), px(2), px(3), px(2))
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(4), 0, px(4), 0)
+            setBackgroundColor(Theme.BAR)
         }
-        contextBar = ll
-        return HorizontalScrollView(this).apply {
-            addView(ll)
-            setBackgroundColor(0xFF17181D.toInt())
+        ll.addView(iconBtn("home", "back", "Accueil — mes projets") { goHome() })
+        ll.addView(TextView(this).apply {
+            text = (if (isCharacter) "🧍 " else "") + editor.project.name
+            setTextColor(Theme.TEXT_DIM); textSize = 12.5f
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(px(2), 0, px(6), 0)
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+            isClickable = true
+            setOnClickListener { showProjectSettings() }
+        })
+        ll.addView(iconBtn("undo", "undo", "Annuler") { if (!editor.undo()) toast("Rien à annuler") })
+        ll.addView(iconBtn("redo", "redo", "Rétablir") { if (!editor.redo()) toast("Rien à rétablir") })
+        ll.addView(iconBtn("dup", "copy", "Dupliquer l'image", onLong = { showFrameSheet(editor.frame) }) {
+            if (editor.newDrawing(true)) toast("Image ${editor.frame + 1} : copie du dessin, à retoucher") else notEditable()
+        })
+        ll.addView(iconBtn("onion", "onion", "Pelure d'oignon (appui long : réglages)", onLong = { showOptions() }) {
+            editor.onion = !editor.onion
+            editor.notifyChanged()
+            toast(if (editor.onion) "Pelure d'oignon activée" else "Pelure d'oignon désactivée")
+        })
+        ll.addView(iconBtn("menu", "more", "Menu") { showMenu() })
+        return ll
+    }
+
+    private fun toolBar(vertical: Boolean): View {
+        val ll = LinearLayout(this).apply {
+            orientation = if (vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(px(2), px(2), px(2), px(2))
+        }
+        for (t in listOf(Tool.BRUSH, Tool.ERASER, Tool.SELECT, Tool.FILL, Tool.TEXT)) {
+            ll.addView(iconBtn("tool:${t.name}", toolIcon(t), t.label, 39) { onToolButton(t) })
+        }
+        ll.addView(iconBtn("shapes", toolIcon(lastShape), "Formes", 39) {
+            if (editor.tool in shapeTools) toggleOptions() else selectTool(lastShape)
+        })
+        ll.addView(iconBtn("extra", "wand", "Plus d'outils", 39) { showExtraTools() })
+        ll.addView(View(this), if (vertical) LinearLayout.LayoutParams(1, px(8)) else LinearLayout.LayoutParams(px(4), 1))
+        val size = object : View(this) {
+            private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(c: android.graphics.Canvas) {
+                val r = min(width, height) / 2f - px(3)
+                p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = dp; p.color = 0x55FFFFFF
+                c.drawCircle(width / 2f, height / 2f, r, p)
+                p.style = android.graphics.Paint.Style.FILL; p.color = Theme.ICON
+                val k = (kotlin.math.sqrt(editor.brushSize / 120f)).coerceIn(0.08f, 1f)
+                c.drawCircle(width / 2f, height / 2f, max(dp * 1.5f, r * k * 0.92f), p)
+            }
+        }.apply {
+            contentDescription = "Taille et opacité"
+            tooltipText = "Taille, opacité, lissage"
+            isClickable = true
+            setOnClickListener { toggleOptions() }
+        }
+        sizeDot = size
+        ll.addView(size, LinearLayout.LayoutParams(px(34), px(34)).apply { setMargins(px(2), px(2), px(2), px(2)) })
+        val col = View(this).apply {
+            contentDescription = "Couleur"
+            tooltipText = "Couleur active"
+            isClickable = true
+            setOnClickListener { showColorDialog() }
+        }
+        colorDot = col
+        ll.addView(col, LinearLayout.LayoutParams(px(30), px(30)).apply { setMargins(px(4), px(4), px(4), px(4)) })
+        return if (vertical) ScrollView(this).apply { addView(ll); isVerticalScrollBarEnabled = false; setBackgroundColor(Theme.BAR) }
+        else HorizontalScrollView(this).apply {
+            addView(ll, android.widget.FrameLayout.LayoutParams(WRAP, MATCH))
+            isFillViewport = true
             isHorizontalScrollBarEnabled = false
-            visibility = View.GONE
-            contextScroll = this
+            setBackgroundColor(Theme.BAR)
+            ll.layoutParams = android.widget.FrameLayout.LayoutParams(MATCH, MATCH)
         }
     }
 
-    /** Options propres à l'outil actif (sélection, styles, remplissage, pivot…). */
+    /** Toucher l'outil actif ouvre ses réglages ; un autre outil le sélectionne. */
+    private fun onToolButton(t: Tool) {
+        if (editor.tool == t) toggleOptions() else selectTool(t)
+    }
+
+    private fun toggleOptions() {
+        optionsVisible = !optionsVisible
+        optionsPanel?.visibility = if (optionsVisible && !fullscreen) View.VISIBLE else View.GONE
+    }
+
+    private fun optionsPanelView(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(12), px(4), px(12), px(8))
+            setBackgroundColor(Theme.SHEET)
+            visibility = if (optionsVisible) View.VISIBLE else View.GONE
+        }
+        box.addView(slider("Taille", 1, 120, editor.brushSize.roundToInt(), MATCH) { editor.brushSize = it.toFloat(); sizeDot?.invalidate() })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(slider("Opacité %", 5, 100, (editor.opacity * 100).roundToInt(), 0) { editor.opacity = it / 100f },
+            LinearLayout.LayoutParams(0, WRAP, 1f))
+        row.addView(slider("Lissage %", 0, 100, (editor.smoothing * 100).roundToInt(), 0) { editor.smoothing = it / 100f },
+            LinearLayout.LayoutParams(0, WRAP, 1f))
+        box.addView(row)
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(4), 0, 0) }
+        chips.addView(chip("brush", "Style du pinceau") { dialogs.showBrushStyle() })
+        chips.addView(chip("fill", "Remplissage") { dialogs.showFillOptions() })
+        chips.addView(chip("close", "Fermer") { toggleOptions() })
+        box.addView(HorizontalScrollView(this).apply { addView(chips); isHorizontalScrollBarEnabled = false })
+        optionsPanel = box
+        return box
+    }
+
+    /** Feuille de dessin + pastille flottante d'options de l'outil. */
+    private fun canvasArea(cv: CanvasView): View {
+        val frame = android.widget.FrameLayout(this)
+        frame.addView(cv, android.widget.FrameLayout.LayoutParams(MATCH, MATCH))
+        val ll = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(6), px(4), px(6), px(4))
+        }
+        contextBar = ll
+        val sc = HorizontalScrollView(this).apply {
+            addView(ll)
+            isHorizontalScrollBarEnabled = false
+            background = Theme.pill(0xEE2E3036.toInt())
+            elevation = 6 * dp
+            visibility = View.GONE
+        }
+        contextScroll = sc
+        frame.addView(sc, android.widget.FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            setMargins(px(10), 0, px(10), px(10))
+        })
+        return frame
+    }
+
+    private fun transportBar(): View {
+        val ll = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(4), 0, px(4), 0)
+            setBackgroundColor(Theme.BAR)
+        }
+        ll.addView(iconBtn("sound", "music", "Son : voix, musique, bruitages", 38) { dialogs.showAudio { pickAudio() } })
+        ll.addView(spacer())
+        ll.addView(iconBtn("first", "first", "Première image", 38) { editor.setFrame(0) })
+        ll.addView(iconBtn("prev", "prev", "Image précédente", 38) { editor.setFrame(editor.frame - 1) })
+        ll.addView(iconBtn("play", "play", "Lecture / pause", 38) { togglePlay() })
+        ll.addView(iconBtn("next", "next", "Image suivante", 38) { editor.setFrame(editor.frame + 1) })
+        ll.addView(iconBtn("last", "last", "Dernière image", 38) { editor.setFrame(editor.project.frameCount - 1) })
+        ll.addView(spacer())
+        frameLabel = TextView(this).apply {
+            setTextColor(Theme.TEXT_DIM); textSize = 11.5f; gravity = Gravity.CENTER
+            minWidth = px(54)
+            isClickable = true
+            setOnClickListener { showFrameSheet(editor.frame) }
+        }.also { ll.addView(it) }
+        ll.addView(iconBtn("layers", "layers", "Calques et timeline", 38) { toggleTimeline() })
+        ll.addView(iconBtn("full", "fullscreen", "Plein écran", 38) { fullscreen = !fullscreen; applyFullscreen() })
+        return ll
+    }
+
+    private fun toggleTimeline() {
+        timelineVisible = !timelineVisible
+        timeline?.visibility = if (timelineVisible) View.VISIBLE else View.GONE
+        refreshUi()
+        if (timelineVisible) toast("Calques et timeline : appui long sur un calque pour ses propriétés")
+    }
+
+    private fun applyFullscreen() {
+        uiBars.forEach { it.visibility = if (fullscreen) View.GONE else View.VISIBLE }
+        optionsPanel?.visibility = if (optionsVisible && !fullscreen) View.VISIBLE else View.GONE
+        contextKey = ""
+        refreshContext()
+        styleIcon("full", false, fullscreen)
+    }
+
+    /** Pastille d'option (texte, avec icône facultative). */
+    private fun chip(icon: String?, label: String, selected: Boolean = false, hint: String? = null, onClick: () -> Unit) =
+        TextView(this).apply {
+            text = label
+            setTextColor(if (selected) Theme.ON_ACCENT else Theme.TEXT)
+            textSize = 12f
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(10), px(7), px(12), px(7))
+            background = if (selected) Theme.pill(Theme.ACCENT) else Theme.pill(0x00000000)
+            if (icon != null) {
+                setCompoundDrawablesWithIntrinsicBounds(Icons.IconDrawable(icon, if (selected) Theme.ON_ACCENT else Theme.ICON, px(18), 2f), null, null, null)
+                compoundDrawablePadding = px(6)
+            }
+            contentDescription = label
+            isClickable = true
+            hint?.let { tooltipText = it }
+            setOnClickListener { onClick() }
+        }
+
+    /** Options propres à l'outil actif (sélection, styles, remplissage, pivot…), dans la pastille flottante. */
     private fun refreshContext() {
         val key = "${editor.eraserWhole}|${editor.boneAdjust}|${editor.currentArt}|${editor.layer?.bones?.size}|${editor.pointEdit}|${editor.boneIK}|${editor.motionPath != null}|${editor.selection.size}|${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
-            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}"
+            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}|$fullscreen"
         if (key == contextKey) return
         contextKey = key
         val bar = contextBar ?: return
         bar.removeAllViews()
-        fun add(label: String, hint: String? = null, onClick: () -> Unit) = bar.addView(btn(label, 11.5f, hint, onClick = onClick).apply { minHeight = px(34) }, margins(1))
+        fun add(label: String, hint: String? = null, icon: String? = null, selected: Boolean = false, onClick: () -> Unit) =
+            bar.addView(chip(icon, label, selected, hint, onClick))
         fun selM(block: (Matrix, RectF) -> Unit) {
             val b = editor.selectionBounds() ?: return
             editor.checkpoint()
@@ -271,102 +512,125 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
             block(m, b)
             editor.transformSelection(m)
         }
+        if (editor.tool in shapeTools) {
+            for (t in shapeTools) add(t.label, t.hint, toolIcon(t), editor.tool == t) { selectTool(t) }
+        }
         when (editor.tool) {
             Tool.SELECT -> {
                 add("Tout") { editor.selectAll() }
                 if (editor.hasSelection()) {
-                    add("Copier") { toast("${editor.copySelection()} élément(s) copié(s)") }
+                    add("Copier", icon = "copy") { toast("${editor.copySelection()} élément(s) copié(s)") }
                     add("Couper") { editor.cutSelection() }
                     add("Dupliquer") { editor.duplicateSelection() }
-                    add("🗑 Suppr.") { editor.deleteSelection() }
+                    add("Suppr.", icon = "trash") { editor.deleteSelection() }
                     add("↔ Miroir") { selM { m, b -> m.setScale(-1f, 1f, b.centerX(), b.centerY()) } }
                     add("↕ Miroir") { selM { m, b -> m.setScale(1f, -1f, b.centerX(), b.centerY()) } }
                     add("⟳ 90°") { selM { m, b -> m.setRotate(90f, b.centerX(), b.centerY()) } }
                     add("⤒ Devant") { editor.orderSelection(true) }
                     add("⤓ Derrière") { editor.orderSelection(false) }
-                    add("🎨 Couleur trait") { editor.styleSelection(color = editor.color or (0xFF shl 24)) }
-                    add("🪣 Remplir") { editor.styleSelection(fill = editor.color or (0xFF shl 24)) }
+                    add("Couleur du trait", icon = "brush") { editor.styleSelection(color = editor.color or (0xFF shl 24)) }
+                    add("Remplir", icon = "fill") { editor.styleSelection(fill = editor.color or (0xFF shl 24)) }
                     add("Sans remplissage") { editor.styleSelection(removeFill = true) }
                     add("Épaisseur ${editor.brushSize.roundToInt()}") { editor.styleSelection(width = editor.brushSize) }
-                    add("🖌 Style") { dialogs.showBrushStyle() }
-                    if (editor.selection.size == 1) add(if (editor.pointEdit) "✎ Points : oui" else "✎ Points", "Modifier le tracé point par point") {
+                    add("Style") { dialogs.showBrushStyle() }
+                    if (editor.selection.size == 1) add("Points", "Modifier le tracé point par point", selected = editor.pointEdit) {
                         editor.pointEdit = !editor.pointEdit
                         editor.notifyChanged()
                     }
                     add("〰 Chemin", "Utiliser ce trait comme trajectoire pour un calque") {
-                        if (editor.motionPathFromSelection()) toast("Chemin mémorisé : choisissez le calque à animer, outil Transfo. › « Suivre le chemin »")
+                        if (editor.motionPathFromSelection()) toast("Chemin mémorisé : choisissez le calque à animer, outil Transformer › « Suivre le chemin »")
                         else toast("Choisissez un trait (pas un texte ni une zone peinte)")
                     }
-                    add("Désélectionner") { editor.clearSelection(); editor.notifyChanged() }
+                    add("Désélectionner", icon = "close") { editor.clearSelection(); editor.notifyChanged() }
                 }
                 if (editor.clipboard.isNotEmpty()) add("Coller (${editor.clipboard.size})") { if (!editor.paste()) notEditable() }
             }
             Tool.BRUSH, Tool.LINE, Tool.RECT, Tool.ELLIPSE, Tool.POLYLINE -> {
-                add("🖌 ${editor.brushStyle.label}", "Style du trait et pinceaux enregistrés") { dialogs.showBrushStyle() }
-                add("Couche : ${com.pixelpro.anim.model.Art.NAMES[editor.currentArt]}", "Trait / Couleur (sous les traits) / Dessus / Dessous") {
+                if (editor.tool == Tool.BRUSH) add(editor.brushStyle.label, "Style du trait et pinceaux enregistrés", "brush") { dialogs.showBrushStyle() }
+                add("Couche : ${com.pixelpro.anim.model.Art.NAMES[editor.currentArt]}", "Trait / Couleur (sous les traits) / Dessus / Dessous", "layers") {
                     editor.currentArt = (editor.currentArt + 1) % 4
                     editor.notifyChanged()
                     toast("Nouveaux traits sur la couche « ${com.pixelpro.anim.model.Art.NAMES[editor.currentArt]} »")
                 }
                 if (editor.tool == Tool.POLYLINE) {
-                    add("✓ Terminer") { if (canvasView?.finishPolyline() != true) toast("Posez au moins deux points") }
+                    add("Terminer", icon = "check") { if (canvasView?.finishPolyline() != true) toast("Posez au moins deux points") }
                 }
             }
             Tool.FILL -> {
-                add("🪣 ${editor.fillType.label}") { dialogs.showFillOptions() }
+                add(editor.fillType.label, icon = "fill") { dialogs.showFillOptions() }
                 if (editor.fillType != com.pixelpro.anim.model.FillType.SOLID) add("Couleur 2") {
                     dialogs.pickColor("Couleur 2 du dégradé", editor.color2, true) { editor.color2 = it; refreshUi() }
                 }
                 add("Fermer les trous : ${editor.fillGap.roundToInt()} px") { dialogs.showFillOptions() }
             }
             Tool.BONE -> {
-                val modeName = when { editor.boneAdjust -> "Mode : ✋ Ajuster"; editor.boneAnimate -> "Mode : 🎬 Animer"; else -> "Mode : ＋ Créer" }
-                add(modeName, "Créer → Animer → Ajuster les articulations") {
-                    when {
-                        editor.boneAdjust -> { editor.boneAdjust = false; editor.boneAnimate = false; toast("Créer : tracez un os ; partez du bout d'un os pour l'enchaîner") }
-                        editor.boneAnimate -> { editor.boneAnimate = false; editor.boneAdjust = true; toast("Ajuster : glissez une articulation (rond) pour la replacer sur le dessin") }
-                        else -> { editor.boneAnimate = true; toast("Animer : faites pivoter un os, la clé est posée sur l'image courante") }
-                    }
-                    editor.notifyChanged()
+                add("Créer", "Tracez un os ; partez du bout d'un os pour l'enchaîner", selected = !editor.boneAnimate && !editor.boneAdjust) {
+                    editor.boneAdjust = false; editor.boneAnimate = false; editor.notifyChanged()
+                    toast("Créer : tracez un os ; partez du bout d'un os pour l'enchaîner")
                 }
-                if ((editor.layer?.bones?.size ?: 0) > 0) {
-                    add("🎚 Contrôleurs") { dialogs.showControllers() }
-                    add("📏 Limites") { dialogs.showLimits() }
+                add("Animer", "Faites pivoter un os, la clé est posée sur l'image courante", selected = editor.boneAnimate && !editor.boneAdjust) {
+                    editor.boneAdjust = false; editor.boneAnimate = true; editor.notifyChanged()
+                    toast("Animer : faites pivoter un os, la clé est posée sur l'image courante")
                 }
-                if (editor.boneAnimate) add(if (editor.boneIK) "IK : oui (tirer l'extrémité)" else "IK : non (rotation directe)", "Cinématique inverse") {
+                add("Ajuster", "Replacer les articulations sur le dessin", selected = editor.boneAdjust) {
+                    editor.boneAdjust = true; editor.boneAnimate = false; editor.notifyChanged()
+                    toast("Ajuster : glissez une articulation (rond) pour la replacer sur le dessin")
+                }
+                if (editor.boneAnimate) add("IK", "Cinématique inverse : tirer l'extrémité entraîne la chaîne", selected = editor.boneIK) {
                     editor.boneIK = !editor.boneIK
                     editor.notifyChanged()
                 }
-                add("◆ Clé d'os") { if (!editor.setBoneKey()) toast("Aucun os sur ce calque") }
-                add("◇ Clé d'os") { if (!editor.deleteBoneKey()) toast("Pas de clé d'os sur cette image") }
-                add("🗑 Tous les os") { if (!editor.clearBones()) toast("Aucun os sur ce calque") }
+                if ((editor.layer?.bones?.size ?: 0) > 0) {
+                    add("Contrôleurs") { dialogs.showControllers() }
+                    add("Limites") { dialogs.showLimits() }
+                }
+                add("Clé d'os", icon = "key") { if (!editor.setBoneKey()) toast("Aucun os sur ce calque") }
+                add("Suppr. clé") { if (!editor.deleteBoneKey()) toast("Pas de clé d'os sur cette image") }
+                add("Tous les os", icon = "trash") { if (!editor.clearBones()) toast("Aucun os sur ce calque") }
             }
-            Tool.ERASER -> add(if (editor.eraserWhole) "Gomme : élément entier" else "Gomme : précise (sous la gomme)", "Précise : efface seulement ce qui est sous la gomme") {
-                editor.eraserWhole = !editor.eraserWhole
-                editor.notifyChanged()
+            Tool.ERASER -> {
+                add("Gomme : précise", "Efface seulement ce qui est sous la gomme", selected = !editor.eraserWhole) {
+                    editor.eraserWhole = false; editor.notifyChanged()
+                }
+                add("Élément entier", "Supprime tout le trait touché", selected = editor.eraserWhole) {
+                    editor.eraserWhole = true; editor.notifyChanged()
+                }
             }
-            Tool.STAMP -> add(if (editor.clipboard.isEmpty()) "Presse-papiers vide : copiez des traits (Sélection)" else "Touchez pour poser ${editor.clipboard.size} élément(s)") {}
-            Tool.TEXT -> add("Touchez la scène pour écrire · ${com.pixelpro.anim.model.Fonts.NAMES[editor.textFont]}") {}
+            Tool.STAMP -> add(if (editor.clipboard.isEmpty()) "Presse-papiers vide : copiez des traits (Lasso)" else "Touchez pour poser ${editor.clipboard.size} élément(s)") {}
+            Tool.TEXT -> add("Touchez la feuille pour écrire · ${com.pixelpro.anim.model.Fonts.NAMES[editor.textFont]}") {}
             Tool.TRANSFORM -> {
                 if (editor.layer?.type != LayerType.CAMERA) {
-                    add(if (editor.pivotMode) "Mode : ✛ Pivot" else "Mode : ✥ Déplacer", "Basculer entre déplacer le calque et placer son pivot") {
-                        editor.pivotMode = !editor.pivotMode
+                    add("Déplacer", selected = !editor.pivotMode) { editor.pivotMode = false; editor.notifyChanged() }
+                    add("Pivot", "Placer l'articulation du calque", selected = editor.pivotMode) {
+                        editor.pivotMode = true
                         editor.notifyChanged()
-                        toast(if (editor.pivotMode) "Touchez la scène pour placer le pivot (articulation)" else "Mode déplacement")
+                        toast("Touchez la scène pour placer le pivot (articulation)")
                     }
                 }
-                add("◆ Éditer la clé…") { dialogs.showKeyEditor() }
+                add("Clé", "Poser une clé de transformation sur cette image", "key") {
+                    if (editor.setTransformKey()) toast("Clé posée sur l'image ${editor.frame + 1}") else notEditable()
+                }
+                add("Éditer la clé…") { dialogs.showKeyEditor() }
+                add("Suppr. clé") { if (!editor.deleteTransformKey()) toast("Pas de clé de transformation sur cette image (◆)") }
                 if (editor.motionPath != null) add("〰 Suivre le chemin…") { dialogs.showFollowPath() }
-                add("🎥 Caméra") { cameraAction() }
+                add("Caméra", icon = "camera") { cameraAction() }
             }
-            else -> {}
+            Tool.PICKER -> add("Touchez un trait pour prélever sa couleur", icon = "picker") {}
         }
         contextScroll?.visibility = if (bar.childCount > 0 && !fullscreen) View.VISIBLE else View.GONE
     }
 
     private fun cameraAction() {
-        if (editor.ensureCamera()) toast("Caméra ajoutée : Transfo. pour cadrer, ◆ pour animer, profondeur des calques pour la parallaxe")
+        if (editor.ensureCamera()) toast("Caméra ajoutée : outil Transformer pour cadrer, Clé pour animer, profondeur des calques pour la parallaxe")
         else toast("Calque caméra sélectionné")
+        if (editor.tool != Tool.TRANSFORM) selectTool(Tool.TRANSFORM)
+    }
+
+    /** Outils moins fréquents : transformer, os, pipette, tampon. */
+    private fun showExtraTools() {
+        val s = Sheet(this, "Plus d'outils")
+        for (t in extraTools) s.item(toolIcon(t), t.label, t.hint) { selectTool(t) }
+        s.show()
     }
 
     private fun rounded(color: Int, radius: Float = 8f) = GradientDrawable().apply {
@@ -374,134 +638,8 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         cornerRadius = radius * dp
     }
 
-    private fun swatchDrawable(color: Int, big: Boolean) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = (if (big) 10f else 6f) * dp
-        setStroke(px(if (big) 2 else 1), if (big) ACCENT else 0x55FFFFFF)
-    }
-
     private fun margins(m: Int = 2, w: Int = WRAP, h: Int = WRAP) =
         LinearLayout.LayoutParams(w, h).apply { setMargins(px(m), px(m), px(m), px(m)) }
-
-    private fun btn(label: String, sizeSp: Float = 12f, hint: String? = null, onLong: (() -> Unit)? = null, onClick: () -> Unit) =
-        TextView(this).apply {
-            text = label
-            setTextColor(TEXT)
-            textSize = sizeSp
-            gravity = Gravity.CENTER
-            setPadding(px(8), px(5), px(8), px(5))
-            background = rounded(PANEL2)
-            minWidth = px(44)
-            minHeight = px(40)
-            isClickable = true
-            hint?.let { tooltipText = it }
-            setOnClickListener { onClick() }
-            onLong?.let { l -> setOnLongClickListener { l(); true } }
-        }
-
-    private fun toolBar(vertical: Boolean): View {
-        val ll = LinearLayout(this).apply {
-            orientation = if (vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            setPadding(px(3), px(3), px(3), px(3))
-        }
-        ll.addView(btn("☰\nMenu", 10.5f, "Projet, import, export, aide") { showMenu() }.apply {
-            background = rounded(0xFF3A3020.toInt())
-        }, margins())
-        for (t in Tool.values()) {
-            val b = btn("${t.icon}\n${t.label}", 10.5f, t.hint) { selectTool(t) }
-            b.minWidth = px(60)
-            toolButtons[t] = b
-            ll.addView(b, margins())
-        }
-        ll.addView(btn("↶\nAnnuler", 10.5f, "Annuler la dernière action") { if (!editor.undo()) toast("Rien à annuler") }, margins())
-        ll.addView(btn("↷\nRétablir", 10.5f, "Rétablir") { if (!editor.redo()) toast("Rien à rétablir") }, margins())
-        return if (vertical) {
-            ScrollView(this).apply { addView(ll); setBackgroundColor(PANEL); isVerticalScrollBarEnabled = false }
-        } else {
-            HorizontalScrollView(this).apply { addView(ll); setBackgroundColor(PANEL); isHorizontalScrollBarEnabled = false }
-        }
-    }
-
-    private fun optionsBar(vertical: Boolean): View {
-        val ll = LinearLayout(this).apply {
-            orientation = if (vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            setPadding(px(6), px(4), px(6), px(4))
-            gravity = if (vertical) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
-        }
-        val sw = View(this).apply {
-            setOnClickListener { showColorDialog() }
-            tooltipText = "Couleur active (toucher pour modifier)"
-        }
-        colorSwatch = sw
-        ll.addView(sw, margins(3, px(if (vertical) 120 else 40), px(40)))
-        val pal = LinearLayout(this).apply { orientation = if (vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
-        paletteBox = pal
-        paletteColumns = if (vertical) 4 else 0
-        val sw2 = if (vertical) MATCH else px(110)
-        val size = slider("Taille", 1, 120, editor.brushSize.roundToInt(), sw2) { editor.brushSize = it.toFloat() }
-        val opac = slider("Opacité %", 5, 100, (editor.opacity * 100).roundToInt(), sw2) { editor.opacity = it / 100f }
-        val smooth = slider("Lissage %", 0, 100, (editor.smoothing * 100).roundToInt(), sw2) { editor.smoothing = it / 100f }
-        if (vertical) {
-            ll.addView(pal); ll.addView(size); ll.addView(opac); ll.addView(smooth)
-        } else {
-            // Portrait : réglages du pinceau visibles d'emblée, palette ensuite
-            ll.addView(size); ll.addView(opac); ll.addView(pal); ll.addView(smooth)
-        }
-        return if (vertical) {
-            ScrollView(this).apply { addView(ll); setBackgroundColor(PANEL) }
-        } else {
-            HorizontalScrollView(this).apply { addView(ll); setBackgroundColor(PANEL); isHorizontalScrollBarEnabled = false }
-        }
-    }
-
-    private fun rebuildPalette() {
-        val box = paletteBox ?: return
-        box.removeAllViews()
-        val colors = editor.project.palette.toList()
-        fun swatch(c: Int) = View(this).apply {
-            background = swatchDrawable(c, false)
-            setOnClickListener { setColor(c) }
-            setOnLongClickListener { paletteOptions(c); true }
-        }
-        val add = btn("＋", 14f, "Ajouter une couleur à la palette") { showColorDialog() }
-        if (paletteColumns == 0) {
-            for (c in colors) box.addView(swatch(c), margins(2, px(28), px(28)))
-            box.addView(add, margins(2, px(36), px(32)))
-        } else {
-            var row: LinearLayout? = null
-            colors.forEachIndexed { i, c ->
-                if (i % paletteColumns == 0) {
-                    row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                    box.addView(row)
-                }
-                row?.addView(swatch(c), margins(2, px(30), px(30)))
-            }
-            box.addView(add, margins(2, MATCH, px(34)))
-        }
-    }
-
-    private fun paletteOptions(c: Int) {
-        AlertDialog.Builder(this)
-            .setTitle(String.format("Couleur #%06X", c and 0xFFFFFF))
-            .setItems(arrayOf("🔁  Remplacer partout par la couleur active", "🗑  Retirer de la palette", "🎨  Palette partagée entre projets…")) { _, w ->
-                when (w) {
-                    0 -> toast("${editor.replaceColor(c, editor.color or (0xFF shl 24))} élément(s) recoloré(s) dans tout le projet")
-                    1 -> confirmRemoveColor(c)
-                    2 -> dialogs.showSharedPalette()
-                }
-            }.show()
-    }
-
-    private fun confirmRemoveColor(c: Int) {
-        AlertDialog.Builder(this)
-            .setTitle("Retirer cette couleur de la palette ?")
-            .setPositiveButton("Retirer") { _, _ ->
-                editor.project.palette.remove(c)
-                refreshUi()
-            }
-            .setNegativeButton("Annuler", null)
-            .show()
-    }
 
     private fun slider(label: String, min: Int, max: Int, value: Int, width: Int, onChange: (Int) -> Unit): View {
         val box = LinearLayout(this).apply {
@@ -512,6 +650,8 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         val sb = SeekBar(this).apply {
             this.max = max - min
             progress = (value - min).coerceIn(0, max - min)
+            progressTintList = android.content.res.ColorStateList.valueOf(Theme.ACCENT)
+            thumbTintList = android.content.res.ColorStateList.valueOf(Theme.ACCENT)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
                     val v = p + min
@@ -528,92 +668,21 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         return box
     }
 
-    private fun actionBar(): View {
-        val ll = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(px(3), px(3), px(3), px(3))
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        fun add(v: View) = ll.addView(v, margins())
-        add(btn("⏮", 14f, "Première image") { editor.setFrame(0) })
-        add(btn("◁", 14f, "Image précédente") { editor.setFrame(editor.frame - 1) })
-        playBtn = btn("▶", 14f, "Lecture / pause") { togglePlay() }.also { add(it) }
-        add(btn("▷", 14f, "Image suivante") { editor.setFrame(editor.frame + 1) })
-        add(btn("⏭", 14f, "Dernière image") { editor.setFrame(editor.project.frameCount - 1) })
-        frameLabel = TextView(this).apply {
-            setTextColor(TEXT); textSize = 11f; gravity = Gravity.CENTER
-            minWidth = px(78)
-        }.also { add(it) }
-        add(btn("＋ Vide", 12f, "Nouveau dessin vierge (sur l'image suivante si un dessin commence ici)") {
-            if (!editor.newDrawing(false)) notEditable()
-        })
-        add(btn("⧉ Dupliquer", 12f, "Copie du dessin exposé, pour le retoucher image par image") {
-            if (!editor.newDrawing(true)) notEditable()
-        })
-        add(btn("✕ Dessin", 12f, "Supprime le dessin qui commence sur cette image") {
-            if (!editor.deleteDrawingKey()) toast("Aucun dessin ne commence sur cette image (●)")
-        })
-        add(btn("⇥ +1", 12f, "Allonger l'exposition d'une image") { if (!editor.extendExposure()) notEditable() })
-        add(btn("⇤ −1", 12f, "Raccourcir l'exposition d'une image") { if (!editor.reduceExposure()) notEditable() })
-        add(btn("◆ Clé", 12f, "Poser une clé de transformation (appui long : valeurs précises et interpolation)", onLong = {
-            dialogs.showKeyEditor()
-        }) {
-            if (editor.setTransformKey()) toast("Clé posée sur l'image ${editor.frame + 1}") else notEditable()
-        })
-        add(btn("◇ Clé", 12f, "Supprimer la clé de transformation de cette image") {
-            if (!editor.deleteTransformKey()) toast("Pas de clé de transformation sur cette image (◆)")
-        })
-        onionBtn = btn("🧅 Pelure", 12f, "Pelure d'oignon : voir les dessins précédents (rouge) et suivants (vert)") {
-            editor.onion = !editor.onion
-            editor.notifyChanged()
-        }.also { add(it) }
-        add(btn("⇄ Feuilleter", 12f, "Feuilletage rapide : dessin précédent → actuel → suivant") { flip() })
-        add(btn("🚩 Repère", 12f, "Repère temporel sur cette image") { dialogs.showMarker() })
-        add(btn("🔁 Substituer", 12f, "Exposer un autre dessin du calque (bibliothèque de dessins)") { dialogs.showSubstitution() })
-        add(btn("👄 Lip-sync", 12f, "Synchronisation labiale : bouches A à X") { dialogs.showLipSync() })
-        add(btn("⏱ Séquence", 12f, "Répéter, inverser, accélérer, décaler une plage d'images") { dialogs.showSequenceOps() })
-        add(btn("🎥 Caméra", 12f, "Caméra virtuelle : cadrage, zoom, travelling, tremblement, parallaxe") { cameraAction() })
-        add(btn("✨ Particules", 12f, "Pluie, neige, étincelles, fumée, feu…") { dialogs.choosePreset() })
-        add(btn("⛶ Plein écran", 12f, "Masquer / afficher les barres d'outils") {
-            fullscreen = !fullscreen
-            topBars.forEach { it.visibility = if (fullscreen) View.GONE else View.VISIBLE }
-            contextKey = ""
-            refreshContext()
-        })
-        add(btn("＋1 s", 12f, "Ajouter une seconde à la durée") {
-            editor.addFrames(editor.project.fps)
-            toast("Durée : ${editor.project.frameCount} images")
-        })
-        add(btn("＋ Calque", 12f, "Nouveau calque de dessin au-dessus du calque actif") { editor.addLayer() })
-        add(btn("▤ Timeline", 12f, "Afficher / masquer la timeline") {
-            timelineVisible = !timelineVisible
-            timeline?.visibility = if (timelineVisible) View.VISIBLE else View.GONE
-        })
-        return HorizontalScrollView(this).apply {
-            addView(ll)
-            setBackgroundColor(PANEL)
-            isHorizontalScrollBarEnabled = false
-        }
-    }
-
     override fun refreshUi() {
-        for ((t, b) in toolButtons) {
-            val sel = t == editor.tool
-            b.background = rounded(if (sel) ACCENT else PANEL2)
-            b.setTextColor(if (sel) 0xFF15161A.toInt() else TEXT)
-        }
+        val t = editor.tool
+        for (pt in listOf(Tool.BRUSH, Tool.ERASER, Tool.SELECT, Tool.FILL, Tool.TEXT)) styleIcon("tool:${pt.name}", pt == t)
+        if (t in shapeTools) lastShape = t
+        styleIcon("shapes", t in shapeTools, icon = toolIcon(lastShape))
+        styleIcon("extra", t in extraTools, icon = if (t in extraTools) toolIcon(t) else "wand")
+        styleIcon("onion", false, editor.onion)
+        styleIcon("layers", false, timelineVisible)
+        styleIcon("full", false, fullscreen)
+        styleIcon("play", false, editor.playing, if (editor.playing) "pause" else "play")
+        styleIcon("sound", false, editor.project.audioTracks.isNotEmpty())
         val p = editor.project
-        frameLabel?.text = String.format(
-            Locale.FRANCE, "Image %d/%d\n%.2f s", editor.frame + 1, p.frameCount, editor.frame / p.fps.toFloat()
-        )
-        playBtn?.text = if (editor.playing) "⏸" else "▶"
-        onionBtn?.background = rounded(if (editor.onion) 0xFF5A4A2A.toInt() else PANEL2)
-        colorSwatch?.background = swatchDrawable(editor.color, true)
-        val key = System.identityHashCode(p) * 31 + p.palette.hashCode()
-        if (key != paletteKey) {
-            paletteKey = key
-            rebuildPalette()
-        }
+        frameLabel?.text = String.format(Locale.FRANCE, "%d / %d", editor.frame + 1, p.frameCount)
+        colorDot?.background = Theme.circle(editor.color or (0xFF shl 24), px(2), 0xCCFFFFFF.toInt())
+        sizeDot?.invalidate()
         refreshContext()
     }
 
@@ -622,7 +691,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         if (t != Tool.TRANSFORM) editor.pivotMode = false
         editor.tool = t
         editor.notifyChanged()
-        toast(t.hint)
+        toast(t.label + " — " + t.hint)
     }
 
     private fun setColor(c: Int) {
@@ -635,11 +704,49 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         toast(
             when {
                 l == null -> "Aucun calque sélectionné"
-                l.locked -> "Calque verrouillé 🔒 (appui long sur son nom dans la timeline)"
+                l.locked -> "Calque verrouillé 🔒 (bouton Calques › appui long sur son nom)"
                 l.type == LayerType.IMAGE -> "Action impossible sur un calque image"
                 else -> "Action impossible"
             }
         )
+    }
+
+    // ------------------------------------------------------------------ Bande d'images
+
+    override fun onAddFrame() {
+        if (editor.appendFrame()) toast("Image ${editor.frame + 1} ajoutée") else notEditable()
+    }
+
+    override fun onFrameLongPress(frame: Int) = showFrameSheet(frame)
+
+    /** Actions sur une image (appui long sur une miniature, ou sur le numéro d'image). */
+    private fun showFrameSheet(frame: Int) {
+        editor.setFrame(frame)
+        val l = editor.layer
+        val starts = l?.drawings?.containsKey(frame) == true
+        Sheet(this, "Image ${frame + 1}", "Calque « ${l?.name ?: "—"} »" + if (starts) " · un dessin commence ici" else " · maintien du dessin précédent")
+            .item("copy", "Dupliquer", "Copie du dessin sur l'image suivante, pour le retoucher") { if (!editor.newDrawing(true)) notEditable() }
+            .item("plus", "Nouvelle image vide", "Dessin vierge sur l'image suivante") { if (!editor.newDrawing(false)) notEditable() }
+            .item("trash", "Supprimer le dessin", "Le dessin qui commence sur cette image") {
+                if (!editor.deleteDrawingKey()) toast("Aucun dessin ne commence sur cette image")
+            }
+            .item("timer", "Allonger (+1 image)", "Le dessin reste affiché une image de plus") { if (!editor.extendExposure()) notEditable() }
+            .item("timer", "Raccourcir (−1 image)") { if (!editor.reduceExposure()) notEditable() }
+            .item("flip", "Feuilleter", "Précédent → actuel → suivant, comme des feuilles de papier") { flip() }
+            .section("Animation")
+            .item("key", "Poser une clé de transformation", "Appui long dans l'outil Transformer : valeurs précises") {
+                if (editor.setTransformKey()) toast("Clé posée sur l'image ${frame + 1}") else notEditable()
+            }
+            .item("key", "Supprimer la clé de transformation") { if (!editor.deleteTransformKey()) toast("Pas de clé de transformation sur cette image") }
+            .item("swap", "Substituer le dessin", "Exposer un autre dessin du calque") { dialogs.showSubstitution() }
+            .item("mouth", "Lip-sync", "Bouches A à X, manuel ou automatique") { dialogs.showLipSync() }
+            .item("timer", "Séquence…", "Répéter, inverser, accélérer, décaler, intervalles") { dialogs.showSequenceOps() }
+            .item("flag", "Repère sur cette image") { dialogs.showMarker() }
+            .item("plus", "Ajouter une seconde", "${editor.project.fps} images de plus à la fin") {
+                editor.addFrames(editor.project.fps)
+                toast("Durée : ${editor.project.frameCount} images")
+            }
+            .show()
     }
 
     // ------------------------------------------------------------------ Lecture
@@ -766,35 +873,54 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
 
     private fun showMenu() {
         stopPlayback()
-        val items = listOf<Pair<String, () -> Unit>>(
-            "🏠  Accueil — mes projets" to { goHome() },
-            "🧍  Insérer un personnage de ma bibliothèque…" to { showInsertCharacter() },
-            "🔄  Mettre à jour les personnages de ce projet" to { updateCharacters() },
-            "💾  Enregistrer" to { saveCurrent(silent = false) },
-            "💾  Enregistrer sous…" to { showSaveAs() },
-            "⚙️  Paramètres du projet…" to { showProjectSettings() },
-            "🖼  Importer une image (référence / rotoscopie)…" to { pickImage() },
-            "🔊  Son : importer / régler (voix, musique)…" to { dialogs.showAudio { pickAudio() } },
-            "📚  Bibliothèque : éléments et poses…" to { dialogs.showLibrary() },
-            "🎬  Exporter en vidéo MP4 (avec le son)…" to { showExportVideo() },
-            "🎞  Exporter en GIF animé…" to { showExportGif() },
-            "🗂  Exporter en séquence PNG…" to { showExportPng() },
-            "🖼  Exporter en séquence JPEG" to { exportPngSequence(transparent = false, jpeg = true) },
-            "🧩  Exporter une planche de sprites (jeux)…" to { exportSpriteSheet() },
-            "📐  Exporter l'image courante en SVG (vectoriel)" to { exportSvg() },
-            "📄  Exporter un storyboard PDF…" to { showExportPdf() },
-            "🎵  Exporter le son en WAV" to { exportWav() },
-            "📸  Exporter l'image courante (PNG)" to { exportCurrentFrame() },
-            "🧅  Options de saisie (pelure, stylet)…" to { showOptions() },
-            "🧭  Affichage : grille, perspective, miroir, table lumineuse…" to { dialogs.showViewOptions { canvasView?.resetView() } },
-            "🎨  Palette partagée entre projets…" to { dialogs.showSharedPalette() },
-            "⌨️  Raccourcis clavier" to { showShortcuts() },
-            "❓  Aide et gestes" to { showHelp() },
-            "ℹ️  À propos" to { showAbout() },
-        )
-        AlertDialog.Builder(this)
-            .setTitle(if (isCharacter) "🧍 Personnage : ${editor.project.name}" else editor.project.name)
-            .setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
+        val p = editor.project
+        Sheet(this, (if (isCharacter) "🧍 " else "") + p.name, "${p.width} × ${p.height} · ${p.fps} images/s · ${p.frameCount} images")
+            .item("gear", "Paramètres du projet", "Format, cadence, durée, fond") { showProjectSettings() }
+            .toggle("onion", "Pelure d'oignon", editor.onion, "Régler" to { showOptions() }) { editor.onion = it; editor.notifyChanged() }
+            .toggle("grid", "Grille", editor.showGrid, "Plus" to { dialogs.showViewOptions { canvasView?.resetView() } }) {
+                editor.showGrid = it; editor.notifyChanged()
+            }
+            .toggle("brush", "Stylet uniquement (anti-paume)", editor.stylusOnly) { editor.stylusOnly = it; savePrefs() }
+            .section("Calques et personnages")
+            .item("layers", if (timelineVisible) "Masquer les calques et la timeline" else "Afficher les calques et la timeline", "Feuille d'exposition, clés, sons") { toggleTimeline() }
+            .item("plus", "Nouveau calque de dessin") { editor.addLayer(); toast("Calque ajouté au-dessus du calque actif") }
+            .item("user", "Insérer un personnage…", "Depuis « Mes personnages »") { showInsertCharacter() }
+            .item("swap", "Mettre à jour les personnages du projet") { updateCharacters() }
+            .item("book", "Bibliothèque : éléments et poses…") { dialogs.showLibrary() }
+            .section("Importer")
+            .item("image", "Ajouter une image", "Référence, décor, rotoscopie") { pickImage() }
+            .item("sound", "Son : voix, musique, bruitages…") { dialogs.showAudio { pickAudio() } }
+            .section("Mise en scène")
+            .item("camera", "Caméra", "Cadrage, zoom, travelling, tremblement, parallaxe") { cameraAction() }
+            .item("sparkle", "Particules", "Pluie, neige, étincelles, fumée, feu…") { dialogs.choosePreset() }
+            .item("mouth", "Lip-sync") { dialogs.showLipSync() }
+            .item("timer", "Séquence…", "Répéter, inverser, vitesse, intervalles") { dialogs.showSequenceOps() }
+            .section("Affichage")
+            .item("grid", "Grille, perspective, miroir, table lumineuse…") { dialogs.showViewOptions { canvasView?.resetView() } }
+            .item("palette", "Palette partagée entre projets…") { dialogs.showSharedPalette() }
+            .section("Projet")
+            .item("save", "Enregistrer") { saveCurrent(silent = false) }
+            .item("save", "Enregistrer sous…") { showSaveAs() }
+            .item("home", "Accueil — mes projets") { goHome() }
+            .section("Aide")
+            .item("help", "Aide et gestes") { showHelp() }
+            .item("keyboard", "Raccourcis clavier") { showShortcuts() }
+            .item("info", "À propos") { showAbout() }
+            .primary("Exporter le film") { showExportSheet() }
+            .show()
+    }
+
+    private fun showExportSheet() {
+        Sheet(this, "Exporter", "Les fichiers sont enregistrés dans la galerie ou dans Téléchargements")
+            .item("film", "Vidéo MP4 (avec le son)", "Réseaux sociaux, YouTube, WhatsApp") { showExportVideo() }
+            .item("film", "GIF animé") { showExportGif() }
+            .item("image", "Image courante (PNG)") { exportCurrentFrame() }
+            .item("image", "Séquence PNG", "Fond transparent possible") { showExportPng() }
+            .item("image", "Séquence JPEG") { exportPngSequence(transparent = false, jpeg = true) }
+            .item("grid", "Planche de sprites (jeux)") { exportSpriteSheet() }
+            .item("export", "Image courante en SVG (vectoriel)") { exportSvg() }
+            .item("book", "Storyboard PDF") { showExportPdf() }
+            .item("sound", "Son mixé en WAV") { exportWav() }
             .show()
     }
 
@@ -882,35 +1008,29 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
             .show()
     }
 
+    /** Couleur : roue chromatique, code hexadécimal (charte graphique) et palette du projet. */
     private fun showColorDialog() {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(editor.color, hsv)
-        val (scroll, box) = dialogBox()
+        val sheet = Sheet(this, "Couleur")
         val preview = View(this)
-        box.addView(preview, LinearLayout.LayoutParams(MATCH, px(52)).apply { topMargin = px(8) })
-        val hex = EditText(this).apply { setSingleLine(); hint = "#RRGGBB" }
+        val hex = EditText(this).apply {
+            setSingleLine(); hint = "#RRGGBB"; setTextColor(Theme.TEXT); setHintTextColor(Theme.TEXT_DIM); textSize = 14f
+            background = Theme.round(Theme.CHIP, 8 * dp); setPadding(px(10), px(6), px(10), px(6))
+        }
         var updating = false
-        val bars = ArrayList<SeekBar>()
-        fun upd() {
-            val c = Color.HSVToColor(hsv)
-            preview.background = rounded(c)
+        lateinit var wheel: ColorWheelView
+        fun show(c: Int) {
+            preview.background = Theme.round(c, 10 * dp)
             updating = true
             hex.setText(String.format("#%06X", c and 0xFFFFFF))
-            bars.getOrNull(0)?.progress = hsv[0].roundToInt()
-            bars.getOrNull(1)?.progress = (hsv[1] * 100).roundToInt()
-            bars.getOrNull(2)?.progress = (hsv[2] * 100).roundToInt()
             updating = false
         }
-        fun bar(name: String, max: Int, v: Int, set: (Int) -> Unit) {
-            val s = slider(name, 0, max, v, MATCH) { if (!updating) { set(it); upd() } }
-            bars.add((s as LinearLayout).getChildAt(1) as SeekBar)
-            box.addView(s)
-        }
-        bar("Teinte", 360, hsv[0].roundToInt()) { hsv[0] = it.toFloat() }
-        bar("Saturation", 100, (hsv[1] * 100).roundToInt()) { hsv[1] = it / 100f }
-        bar("Luminosité", 100, (hsv[2] * 100).roundToInt()) { hsv[2] = it / 100f }
-        box.addView(label("Code couleur (charte graphique)"))
-        box.addView(hex)
+        wheel = ColorWheelView(this, editor.color) { show(it) }
+        sheet.view(wheel, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(px(16), px(4), px(16), px(8)) })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(px(20), 0, px(20), 0) }
+        row.addView(View(this).apply { background = Theme.round(editor.color, 10 * dp); tooltipText = "Couleur actuelle" }, LinearLayout.LayoutParams(px(36), px(36)))
+        row.addView(preview, LinearLayout.LayoutParams(px(36), px(36)).apply { setMargins(px(6), 0, px(12), 0) })
+        row.addView(hex, LinearLayout.LayoutParams(0, WRAP, 1f))
+        sheet.view(row)
         hex.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -919,25 +1039,63 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
                 val t = s?.toString()?.trim() ?: return
                 if (Regex("#?[0-9a-fA-F]{6}").matches(t)) {
                     val c = Color.parseColor(if (t.startsWith("#")) t else "#$t")
-                    Color.colorToHSV(c, hsv)
-                    preview.background = rounded(c)
-                    updating = true
-                    bars[0].progress = hsv[0].roundToInt()
-                    bars[1].progress = (hsv[1] * 100).roundToInt()
-                    bars[2].progress = (hsv[2] * 100).roundToInt()
-                    updating = false
+                    wheel.set(c)
+                    preview.background = Theme.round(c, 10 * dp)
                 }
             }
         })
-        upd()
+        show(editor.color)
+        sheet.section("Palette du projet (appui long : options)")
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(16), 0, px(16), px(4)) }
+        val perRow = 8
+        val colors = editor.project.palette.toList()
+        var line: LinearLayout? = null
+        for ((i, c) in (colors + listOf(0)).withIndex()) {
+            if (i % perRow == 0) { line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; grid.addView(line) }
+            val v = if (i == colors.size) TextView(this).apply {
+                text = "+"; textSize = 18f; setTextColor(Theme.TEXT); gravity = Gravity.CENTER
+                background = Theme.circle(Theme.CHIP)
+                contentDescription = "Ajouter à la palette"
+                setOnClickListener {
+                    val n = wheel.color
+                    if (!editor.project.palette.contains(n)) editor.project.palette.add(n)
+                    setColor(n)
+                    sheet.dialog.dismiss()
+                    toast("Couleur ajoutée à la palette")
+                }
+            } else View(this).apply {
+                background = Theme.circle(c, if (c == editor.color) px(3) else px(1), if (c == editor.color) Theme.ACCENT else 0x44FFFFFF)
+                contentDescription = String.format("Couleur #%06X", c and 0xFFFFFF)
+                setOnClickListener { setColor(c); sheet.dialog.dismiss() }
+                setOnLongClickListener { sheet.dialog.dismiss(); paletteOptions(c); true }
+            }
+            line?.addView(v, LinearLayout.LayoutParams(0, px(34), 1f).apply { setMargins(px(4), px(4), px(4), px(4)) })
+        }
+        // Cases vides pour garder des pastilles rondes sur la dernière ligne
+        val rest = (perRow - (colors.size + 1) % perRow) % perRow
+        repeat(rest) { line?.addView(View(this), LinearLayout.LayoutParams(0, px(34), 1f).apply { setMargins(px(4), px(4), px(4), px(4)) }) }
+        sheet.view(grid)
+        sheet.primary("Choisir cette couleur") { setColor(wheel.color) }
+        sheet.show()
+    }
+
+    private fun paletteOptions(c: Int) {
         AlertDialog.Builder(this)
-            .setTitle("Couleur")
-            .setView(scroll)
-            .setPositiveButton("Choisir") { _, _ -> setColor(Color.HSVToColor(hsv)) }
-            .setNeutralButton("Ajouter à la palette") { _, _ ->
-                val c = Color.HSVToColor(hsv)
-                setColor(c)
-                if (!editor.project.palette.contains(c)) editor.project.palette.add(c)
+            .setTitle(String.format("Couleur #%06X", c and 0xFFFFFF))
+            .setItems(arrayOf("🔁  Remplacer partout par la couleur active", "🗑  Retirer de la palette", "🎨  Palette partagée entre projets…")) { _, w ->
+                when (w) {
+                    0 -> toast("${editor.replaceColor(c, editor.color or (0xFF shl 24))} élément(s) recoloré(s) dans tout le projet")
+                    1 -> confirmRemoveColor(c)
+                    2 -> dialogs.showSharedPalette()
+                }
+            }.show()
+    }
+
+    private fun confirmRemoveColor(c: Int) {
+        AlertDialog.Builder(this)
+            .setTitle("Retirer cette couleur de la palette ?")
+            .setPositiveButton("Retirer") { _, _ ->
+                editor.project.palette.remove(c)
                 refreshUi()
             }
             .setNegativeButton("Annuler", null)
@@ -1011,30 +1169,27 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, DialogHost 
         alert(
             "Aide — prise en main",
             """
+            L'ÉCRAN
+            • En haut : retour, annuler / rétablir, dupliquer l'image, pelure d'oignon, menu ⋮
+            • Outils : pinceau, gomme, lasso, remplir, texte, formes, « plus » (transformer, os, pipette, tampon) ; à droite la taille du trait et la couleur
+            • Touchez l'outil actif (ou le rond de taille) pour ses réglages : taille, opacité, lissage, style
+            • La pastille flottante au bas de la feuille propose les options de l'outil
+            • En bas : son, lecture, numéro d'image, calques, plein écran, puis la bande d'images
+
             GESTES
             • 1 doigt / stylet : outil actif · 2 doigts : zoom, déplacement et rotation de la vue
-            • Barre sous les outils : options de l'outil actif (style, sélection, pivot, os…)
+            • Bande d'images : toucher = aller à l'image · glisser = défiler · appui long = actions (dupliquer, vider, allonger, clés, lip-sync…) · « + » = nouvelle image
 
-            OUTILS
-            ⬚ Sélection : touchez un trait ou entourez-en plusieurs ; poignées : coins = taille, rond = rotation. Copier/coller, miroir, ordre, couleur…
-            ✏️ Pinceau (styles lisse, crayon, marqueur, aérographe) · ╱ Ligne · ⌇ Polyligne · ▭ ◯ Formes · T Texte (apparition lettre par lettre)
-            🪣 Remplir : peint la zone fermée par un ou plusieurs traits (trous fermés), dégradés possibles ; toucher une zone peinte change sa couleur
-            ✥ Transfo. : déplacer / pivoter / agrandir le calque ou la caméra ; mode Pivot pour placer l'articulation ; trajectoire affichée
-            🦴 Os : créez un squelette (Créer), animez-le (Animer, IK), replacez les articulations (Ajuster) ; 🎚 contrôleurs, 📏 limites anatomiques
-            🧍 Personnages : créez-les depuis l'accueil (pantin type à redessiner), riggez-les, puis Menu › Insérer un personnage dans n'importe quel projet
+            ANIMER IMAGE PAR IMAGE
+            1. Dessinez sur l'image 1   2. Touchez « + » (ou Dupliquer l'image)   3. Redessinez en vous aidant de la pelure d'oignon (rouge = avant, vert = après)   4. ▶ Lecture
 
-            TIMELINE
-            ● dessin · A/B… dessin substitué · ─ maintien · ◆ clé (bleu linéaire, violet lissé, rouge maintien) · 🚩 repère · 🔊 son
-            Appui long sur un calque : propriétés (parent, profondeur, fusion, masque, effets), bibliothèque, vectorisation…
-
-            ANIMER
-            • Image par image : ⧉ Dupliquer / ＋ Vide, pelure d'oignon 🧅, ⇥/⇤ exposition, ⏱ Séquence (répéter, inverser, vitesse, intervalles par morphing)
-            • Cut-out : un calque par membre, parent → enfant, pivots, clés ◆ (appui long = valeurs précises et interpolation), poses en bibliothèque
-            • Parole : 🔊 importer la voix, 👄 Lip-sync (bouches A à X, manuel ou automatique), 🔁 Substituer
-            • Mise en scène : 🎥 Caméra (cadrage, zoom, tremblement) + profondeur des calques (parallaxe), ✨ Particules
+            ANIMER EN CUT-OUT (PRO)
+            • Bouton Calques : feuille d'exposition, un calque par membre, appui long = propriétés (parent, pivot, profondeur, fusion, masque, effets)
+            • Outil Transformer : déplacer / pivoter, Clé, Éditer la clé (interpolation, courbes) ; outil Os : squelette, IK, contrôleurs, limites
+            • 🧍 Personnages : créez-les et riggez-les depuis l'accueil, puis Menu ⋮ › Insérer un personnage
 
             EXPORT
-            MP4 avec le son · GIF animé · séquence PNG (transparente) · planche de sprites + JSON · image unique
+            Menu ⋮ › Exporter le film : MP4 avec le son, GIF, PNG / JPEG, sprites, SVG, storyboard PDF, WAV
             """.trimIndent()
         )
     }

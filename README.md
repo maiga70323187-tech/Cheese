@@ -4,17 +4,32 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 > Rétro-ingénierie **fonctionnelle** uniquement : aucun code, aucune ressource ni aucun format de Toon Boom n'a été décompilé ou réutilisé. Voir [docs/analyse-fonctionnelle.md](docs/analyse-fonctionnelle.md) et la **couverture du cahier des charges** (inventaire Harmony 27.1 Premium) : [docs/cahier-des-charges-couverture.md](docs/cahier-des-charges-couverture.md).
 
-| Accueil | Éditeur (portrait) | Éditeur (paysage) |
-|---|---|---|
-| <img src="docs/captures/home_portrait.png" width="220"> | <img src="docs/captures/home_characters.png" width="220"> | <img src="docs/captures/ui_landscape.png" width="440"> |
+| Accueil | Éditeur | Sélection au lasso | Paysage |
+|---|---|---|---|
+| <img src="docs/captures/home_portrait.png" width="200"> | <img src="docs/captures/ui_portrait.png" width="200"> | <img src="docs/captures/ui_advanced.png" width="200"> | <img src="docs/captures/ui_landscape.png" width="400"> |
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-2.4.0.apk`](dist/PixelProAnim-2.4.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-2.5.0.apk`](dist/PixelProAnim-2.5.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
 
-## Fonctions (v2.4.0)
+## Nouvelle interface (v2.5.0)
+
+Direction artistique « carnet à feuilleter », pensée pour le téléphone et les débutants :
+
+- **fond sombre et plat**, icônes au trait dessinées pour l'application, **un seul accent** orange (identité PixelPro) ;
+- **barre du haut** : retour, annuler / rétablir, dupliquer l'image, pelure d'oignon, menu ⋮ ;
+- **5 outils principaux** (pinceau, gomme, lasso, remplir, texte) + formes + « plus d'outils » (transformer, os, pipette, tampon) ; à droite, la **taille du trait** et la **couleur** ;
+- **toucher l'outil actif** ouvre ses réglages (taille, opacité, lissage, style) ;
+- **pastille flottante** au bas de la feuille : options de l'outil (formes, sélection, gomme, os, clés…) ;
+- **bande d'images** avec miniatures numérotées : toucher = aller à l'image, glisser = défiler, appui long = actions (dupliquer, vider, allonger, clés, lip-sync, séquence…), « + » = nouvelle image ;
+- **menu ⋮ en panneau bas** : interrupteurs (pelure, grille, stylet), calques, import, mise en scène, et grand bouton **« Exporter le film »** ;
+- **roue chromatique** + code hexadécimal + palette du projet en pastilles rondes ;
+- le mode **pro** (feuille d'exposition des calques, clés, sons) reste à un geste : bouton Calques ;
+- **accueil** : cartes de projets avec badges durée / cadence, barre du bas avec grand bouton « + ».
+
+## Fonctions (v2.5.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :
@@ -86,9 +101,10 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 ## Gestes
 
 - **1 doigt / stylet** : outil actif.
-- **2 doigts** : zoom et déplacement de la vue (Menu › Recadrer pour revenir).
+- **2 doigts** : zoom, déplacement et rotation de la vue.
+- **Bande d'images** : toucher = aller à l'image, glisser = défiler, appui long = actions sur l'image, « + » = nouvelle image.
 - **Outil Transformer** : 1 doigt = déplacer, 2 doigts = pivoter / agrandir. Une clé est posée automatiquement.
-- **Timeline** : toucher une case pour la sélectionner, glisser sur les numéros pour parcourir l'animation, appui long sur un nom de calque pour ses options.
+- **Timeline pro** (bouton Calques) : toucher une case pour la sélectionner, glisser sur les numéros pour parcourir l'animation, appui long sur un nom de calque pour ses options.
 
 ## Compiler
 

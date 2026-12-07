@@ -85,7 +85,7 @@ class Lot6Test {
         val cv = find(a.window.decorView, CanvasView::class.java)!!
         val w = cv.width.toFloat(); val h = cv.height.toFloat()
         drag(cv, w * 0.15f, h * 0.5f, w * 0.85f, h * 0.5f)                  // un trait
-        click(a.window.decorView, "🧽")
+        click(a.window.decorView, "Gomme")
         drag(cv, w * 0.5f, h * 0.42f, w * 0.5f, h * 0.58f)                  // gomme verticale au milieu
         val d = a.editor.layer!!.drawingAt(0)!!
         assertEquals("le trait est coupé en deux, pas supprimé", 2, d.strokes.size)
@@ -208,8 +208,15 @@ class Lot6Test {
         return null
     }
 
+    private fun findClickable(v: View, prefix: String): View? {
+        val t = (v as? TextView)?.text?.toString() ?: ""
+        if (v.isClickable && (t.startsWith(prefix) || v.contentDescription?.toString()?.startsWith(prefix) == true)) return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) findClickable(v.getChildAt(i), prefix)?.let { return it }
+        return null
+    }
+
     private fun click(root: View, prefix: String) {
-        (findText(root, prefix) ?: error("Bouton introuvable : $prefix")).performClick()
+        (findClickable(root, prefix) ?: error("Bouton introuvable : $prefix")).performClick()
         shadowOf(Looper.getMainLooper()).idle()
     }
 

@@ -1,4 +1,4 @@
-# Couverture du cahier des charges (version 2.4.0)
+# Couverture du cahier des charges (version 2.5.0)
 
 **Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
 **Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
@@ -224,3 +224,20 @@ Retiré de l'application en v2.3 à la demande du porteur de projet. Le code res
 
 - **Précise** (par défaut) : n'efface que ce qui est sous la gomme. Les traits sont coupés en morceaux (pression conservée), les zones peintes et formes remplies sont trouées.
 - **Élément entier** : l'ancien comportement, à choisir dans la barre de l'outil.
+
+## Interface et ergonomie (v2.5)
+
+Refonte de la direction artistique et de la prise en main, sur le modèle des applications d'animation mobiles grand public (inspiration d'ergonomie uniquement : aucun logo, aucune icône ni ressource tierce n'est reprise ; les icônes sont dessinées pour PixelPro Anim).
+
+| Élément | Réalisation |
+|---|---|
+| Barre d'outils | 5 outils principaux + formes + « plus d'outils », icônes au trait, outil actif sur fond accent |
+| Réglages de l'outil | Toucher l'outil actif ou le rond de taille : taille, opacité, lissage, style |
+| Options contextuelles | Pastille flottante au bas de la feuille |
+| Navigation dans le temps | Bande d'images à miniatures numérotées, « + » en fin de bande, appui long = actions |
+| Menu | Panneau bas : interrupteurs, sections, bouton « Exporter le film » |
+| Couleur | Roue chromatique, code hexadécimal, palette en pastilles |
+| Mode pro | Feuille d'exposition des calques derrière le bouton Calques |
+| Accueil | Cartes avec badges durée / cadence, barre du bas avec bouton « + » |
+
+À vérifier sur téléphone réel : fluidité de la bande d'images sur les longs projets (miniatures recalculées en tâche de fond).

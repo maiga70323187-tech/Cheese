@@ -117,41 +117,24 @@ class HomeActivity : Activity() {
             setPadding(px(16), px(16), px(16), px(8))
         }
 
-        // En-tête
+        // En-tête : logo, nom, aide
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         header.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_launcher_foreground)
-            background = rounded(PANEL, 14f)
-        }, LinearLayout.LayoutParams(px(56), px(56)))
-        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12), 0, 0, 0) }
-        titles.addView(text("PixelPro Anim", 22f, TEXT, true))
-        titles.addView(text("Studio d'animation 2D", 13f, TEXT_DIM))
-        header.addView(titles, LinearLayout.LayoutParams(0, WRAP, 1f))
-        header.addView(text("ⓘ  Aide", 13f, TEXT_DIM).apply {
-            background = rounded(PANEL2, 16f)
-            setPadding(px(12), px(7), px(12), px(7))
+            background = rounded(PANEL, 12f)
+        }, LinearLayout.LayoutParams(px(42), px(42)))
+        header.addView(text("PixelPro Anim", 19f, TEXT, true).apply { setPadding(px(12), 0, 0, 0) }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        header.addView(ImageView(this).apply {
+            setImageDrawable(com.pixelpro.anim.ui.Icons.IconDrawable("help", TEXT_DIM, px(22)))
+            scaleType = ImageView.ScaleType.CENTER
+            contentDescription = "Aide"
+            isClickable = true
             setOnClickListener { showAbout() }
-        })
+        }, LinearLayout.LayoutParams(px(42), px(42)))
         root.addView(header)
 
-        // Actions principales
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(16), 0, px(4)) }
-        actions.addView(text("＋  Nouveau projet", 15f, 0xFF15161A.toInt(), true).apply {
-            gravity = Gravity.CENTER
-            background = rounded(ACCENT)
-            setPadding(px(12), px(14), px(12), px(14))
-            setOnClickListener { ProjectDialogs.show(this@HomeActivity, null) { createAndOpen(it) } }
-        }, LinearLayout.LayoutParams(0, WRAP, 1.3f).apply { rightMargin = px(8) })
-        actions.addView(text("⤓  Importer", 14f, TEXT).apply {
-            gravity = Gravity.CENTER
-            background = rounded(PANEL2)
-            setPadding(px(12), px(14), px(12), px(14))
-            setOnClickListener { pickProjectFile() }
-        }, LinearLayout.LayoutParams(0, WRAP, 1f))
-        root.addView(actions)
-
         // Démarrage rapide
-        root.addView(text("Démarrage rapide", 12f, TEXT_DIM).apply { setPadding(0, px(10), 0, px(4)) })
+        root.addView(text("Démarrage rapide", 12f, TEXT_DIM).apply { setPadding(0, px(14), 0, px(6)) })
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (f in ProjectDialogs.FORMATS) {
             chips.addView(text(chipIcon(f) + "  " + f.short, 13f).apply {
@@ -184,13 +167,45 @@ class HomeActivity : Activity() {
             else -> grid()
         }
         root.addView(content, LinearLayout.LayoutParams(MATCH, WRAP))
-        // Toute la page défile d'un bloc (indispensable en paysage sur téléphone)
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(BG)
+        // Toute la page défile d'un bloc (indispensable en paysage sur téléphone) ; barre d'actions fixe en bas
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
+        page.addView(ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
             addView(root)
-        })
+        }, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        page.addView(bottomBar(), LinearLayout.LayoutParams(MATCH, px(64)))
+        setContentView(page)
+    }
+
+    /** Barre du bas : accueil · grand bouton « + » (nouveau projet) · importer. */
+    private fun bottomBar(): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF18191C.toInt())
+        }
+        fun navItem(icon: String, label: String, color: Int, onClick: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            contentDescription = label
+            setOnClickListener { onClick() }
+            addView(ImageView(this@HomeActivity).apply { setImageDrawable(com.pixelpro.anim.ui.Icons.IconDrawable(icon, color, px(22))) }, LinearLayout.LayoutParams(px(24), px(24)))
+            addView(text(label, 10.5f, color).apply { gravity = Gravity.CENTER })
+        }
+        bar.addView(navItem("home", "Accueil", ACCENT) { }, LinearLayout.LayoutParams(0, MATCH, 1f))
+        bar.addView(text("＋", 24f, 0xFF15161A.toInt(), true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(ACCENT, 24f)
+            contentDescription = "Nouveau projet"
+            isClickable = true
+            setOnClickListener { ProjectDialogs.show(this@HomeActivity, null) { createAndOpen(it) } }
+        }, LinearLayout.LayoutParams(px(84), px(42)))
+        bar.addView(navItem("export", "Importer", TEXT_DIM) { pickProjectFile() }.apply {
+            (getChildAt(0) as ImageView).rotation = 180f
+        }, LinearLayout.LayoutParams(0, MATCH, 1f))
+        return bar
     }
 
     private fun chipIcon(f: ProjectDialogs.Format) = when {
@@ -206,7 +221,7 @@ class HomeActivity : Activity() {
         addView(text("🎬", 48f).apply { gravity = Gravity.CENTER })
         addView(text("Aucun projet pour l'instant", 16f, TEXT, true).apply { gravity = Gravity.CENTER; setPadding(0, px(12), 0, px(6)) })
         addView(text(
-            "Touchez « Nouveau projet » ou choisissez un format de démarrage rapide (Reels, YouTube…). " +
+            "Touchez le bouton « + » en bas ou choisissez un format de démarrage rapide (Reels, YouTube…). " +
                 "Vos projets apparaîtront ici avec un aperçu.", 13f, TEXT_DIM
         ).apply { gravity = Gravity.CENTER })
     }
@@ -230,42 +245,55 @@ class HomeActivity : Activity() {
     private fun card(info: ProjectInfo): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(PANEL)
-            setPadding(px(8), px(8), px(8), px(10))
+            setPadding(px(2), px(2), px(2), px(8))
             isClickable = true
             setOnClickListener { if (info.broken) showOptions(info) else open(info.file) }
             setOnLongClickListener { showOptions(info); true }
         }
+        val frame = android.widget.FrameLayout(this).apply { background = rounded(0xFFFFFFFF.toInt(), 12f); clipToOutline = true }
         val thumb = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            background = rounded(0xFF0E0F13.toInt(), 8f)
             contentDescription = info.name
         }
-        card.addView(thumb, LinearLayout.LayoutParams(MATCH, px(112)))
+        frame.addView(thumb, android.widget.FrameLayout.LayoutParams(MATCH, MATCH))
         info.thumb?.let { tf ->
             Thread {
                 val b = runCatching { BitmapFactory.decodeFile(tf.absolutePath) }.getOrNull()
                 if (b != null) runOnUiThread { thumb.setImageBitmap(b) }
             }.start()
         }
-        val nameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(8), 0, 0) }
-        nameRow.addView(text(info.name, 14f, TEXT, true).apply {
+        // Badges : durée et cadence (bas droite), menu (haut droite)
+        val badges = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        if (!info.broken) {
+            val secs = if (info.fps > 0) (info.frames / info.fps.toFloat()).roundToInt() else 0
+            badges.addView(badge(String.format(Locale.FRANCE, "%d:%02d", secs / 60, secs % 60)))
+            badges.addView(badge("${info.fps} i/s"))
+        } else badges.addView(badge("⚠️ illisible"))
+        frame.addView(badges, android.widget.FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(6), px(6)) })
+        frame.addView(text("⋮", 18f, 0xFF15161A.toInt(), true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(0xCCFFFFFF.toInt(), 14f)
+            contentDescription = "Options du projet"
+            setOnClickListener { showOptions(info) }
+        }, android.widget.FrameLayout.LayoutParams(px(28), px(28), Gravity.TOP or Gravity.END).apply { setMargins(0, px(6), px(6), 0) })
+        card.addView(frame, LinearLayout.LayoutParams(MATCH, px(118)))
+        card.addView(text(info.name, 13.5f, TEXT, true).apply {
+            gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-        }, LinearLayout.LayoutParams(0, WRAP, 1f))
-        nameRow.addView(text("⋮", 18f, TEXT_DIM).apply {
-            setPadding(px(10), 0, px(4), 0)
-            setOnClickListener { showOptions(info) }
+            setPadding(0, px(7), 0, 0)
         })
-        card.addView(nameRow)
-        val details = if (info.broken) "⚠️ Fichier illisible" else {
-            val ratio = ProjectDialogs.ratioLabel(info.width, info.height)
-            val secs = if (info.fps > 0) info.frames / info.fps.toFloat() else 0f
-            String.format(Locale.FRANCE, "%s%s · %d img · %.1f s", if (ratio.isNotEmpty()) "$ratio · " else "", "${info.width}×${info.height}", info.frames, secs)
-        }
-        card.addView(text(details, 11f, TEXT_DIM).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, px(2), 0, 0) })
-        card.addView(text("Modifié " + dateLabel(info.modified), 11f, TEXT_DIM).apply { setPadding(0, px(1), 0, 0) })
+        val ratio = ProjectDialogs.ratioLabel(info.width, info.height)
+        card.addView(text((if (ratio.isNotEmpty()) "$ratio · " else "") + dateLabel(info.modified), 10.5f, TEXT_DIM).apply {
+            gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        })
         return card
+    }
+
+    private fun badge(t: String) = text(t, 9.5f, 0xFFFFFFFF.toInt(), true).apply {
+        background = rounded(0xCC17181C.toInt(), 6f)
+        setPadding(px(6), px(2), px(6), px(2))
+        layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = px(4) }
     }
 
     private fun dateLabel(t: Long): String {
@@ -498,9 +526,9 @@ class HomeActivity : Activity() {
         private const val REQ_IMPORT = 51
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-        private const val BG = 0xFF121318.toInt()
-        private const val PANEL = 0xFF1B1C21.toInt()
-        private const val PANEL2 = 0xFF2A2C33.toInt()
+        private const val BG = 0xFF1E1F23.toInt()
+        private const val PANEL = 0xFF26272B.toInt()
+        private const val PANEL2 = 0xFF2E3036.toInt()
         private const val ACCENT = 0xFFF5A623.toInt()
         private const val TEXT = 0xFFE8E8E8.toInt()
         private const val TEXT_DIM = 0xFF9AA0AA.toInt()

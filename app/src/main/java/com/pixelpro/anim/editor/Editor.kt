@@ -210,6 +210,20 @@ class Editor(initial: Project) {
         return true
     }
 
+    /** Ajoute une image à la fin (bande d'images, case « + ») avec un dessin vierge sur le calque actif. */
+    fun appendFrame(): Boolean {
+        val l = layer ?: return false
+        if (l.type != LayerType.VECTOR || l.locked) return false
+        checkpoint()
+        val f = project.frameCount
+        project.frameCount = f + 1
+        l.drawings[f] = Drawing(l.nextDrawingName())
+        frame = f
+        clearSelection()
+        notifyChanged()
+        return true
+    }
+
     fun deleteDrawingKey(): Boolean {
         val l = layer ?: return false
         if (!l.drawings.containsKey(frame) || l.locked) return false
