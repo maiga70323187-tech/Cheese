@@ -502,7 +502,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
     /** Options propres à l'outil actif (sélection, styles, remplissage, pivot…), dans la pastille flottante. */
     private fun refreshContext() {
         val key = "${editor.eraserWhole}|${editor.boneAdjust}|${editor.currentArt}|${editor.layer?.bones?.size}|${editor.pointEdit}|${editor.boneIK}|${editor.motionPath != null}|${editor.selection.size}|${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
-            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}|$fullscreen"
+            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}|$fullscreen|${editor.symmetry}|${editor.fillMode}"
         if (key == contextKey) return
         contextKey = key
         val bar = contextBar ?: return
@@ -556,11 +556,19 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                     editor.notifyChanged()
                     toast("Nouveaux traits sur la couche « ${com.pixelpro.anim.model.Art.NAMES[editor.currentArt]} »")
                 }
+                add("Symétrie : ${com.pixelpro.anim.editor.SYMMETRY_NAMES[editor.symmetry]}", "Dessin en miroir : non → verticale → horizontale → double", "flip", editor.symmetry != 0) {
+                    editor.symmetry = (editor.symmetry + 1) % 4
+                    editor.notifyChanged()
+                    toast(if (editor.symmetry == 0) "Symétrie désactivée" else "Symétrie ${com.pixelpro.anim.editor.SYMMETRY_NAMES[editor.symmetry]} : l'axe est au centre de la feuille")
+                }
                 if (editor.tool == Tool.POLYLINE) {
                     add("Terminer", icon = "check") { if (canvasView?.finishPolyline() != true) toast("Posez au moins deux points") }
                 }
             }
             Tool.FILL -> {
+                for (m in com.pixelpro.anim.editor.FillMode.values()) add(m.label, m.hint, selected = editor.fillMode == m) {
+                    editor.fillMode = m; editor.notifyChanged(); toast(m.hint)
+                }
                 add(editor.fillType.label, icon = "fill") { dialogs.showFillOptions() }
                 if (editor.fillType != com.pixelpro.anim.model.FillType.SOLID) add("Couleur 2") {
                     dialogs.pickColor("Couleur 2 du dégradé", editor.color2, true) { editor.color2 = it; refreshUi() }
@@ -736,7 +744,12 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             }
             .item("timer", "Allonger (+1 image)", "Le dessin reste affiché une image de plus") { if (!editor.extendExposure()) notEditable() }
             .item("timer", "Raccourcir (−1 image)") { if (!editor.reduceExposure()) notEditable() }
-            .item("flip", "Feuilleter", "Précédent → actuel → suivant, comme des feuilles de papier") { flip() }
+            .item("flip", "Feuilleter", "Précédent → actuel → suivant" + if (editor.onionMarks != 0) " (dessins marqués)" else "") { flip() }
+            .section("Marquer le dessin" + (l?.drawingAt(frame)?.mark?.takeIf { it != 0 }?.let { " (actuel : ${com.pixelpro.anim.model.Marks.NAMES[it]})" } ?: ""))
+            .item("key", "Clé", "Dessin principal de l'action") { if (!editor.setMark(1)) notEditable() }
+            .item("key", "Extrême (breakdown)", "Dessin de passage entre deux clés") { if (!editor.setMark(2)) notEditable() }
+            .item("key", "Intervalle", "Dessin intermédiaire") { if (!editor.setMark(3)) notEditable() }
+            .item("close", "Sans marqueur") { if (!editor.setMark(0)) notEditable() }
             .section("Animation")
             .item("key", "Poser une clé de transformation", "Appui long dans l'outil Transformer : valeurs précises") {
                 if (editor.setTransformKey()) toast("Clé posée sur l'image ${frame + 1}") else notEditable()
@@ -769,8 +782,11 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         val l = editor.layer ?: return
         val cur = editor.frame
         val key = l.keyAt(cur)
-        val prev = key?.let { l.drawings.lowerKey(it) }
-        val next = l.drawings.higherKey(cur)
+        fun ok(f: Int) = com.pixelpro.anim.model.Marks.accepts(editor.onionMarks, l.drawings[f]?.mark ?: 0)
+        var prev = key?.let { l.drawings.lowerKey(it) }
+        while (prev != null && !ok(prev)) prev = l.drawings.lowerKey(prev)
+        var next = l.drawings.higherKey(cur)
+        while (next != null && !ok(next)) next = l.drawings.higherKey(next)
         val seq = listOfNotNull(prev, cur, next, cur, prev, cur, next, cur)
         if (seq.size < 3) { toast("Pas de dessin voisin à feuilleter sur ce calque"); return }
         stopPlayback()
@@ -992,6 +1008,13 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         var next = editor.onionNext
         box.addView(slider("Dessins précédents (rouge)", 0, 5, prev, MATCH) { prev = it })
         box.addView(slider("Dessins suivants (vert)", 0, 5, next, MATCH) { next = it })
+        box.addView(label("Pelure et feuilletage : quels dessins ?"))
+        val marks = android.widget.RadioGroup(this)
+        listOf("Tous les dessins", "Seulement les clés", "Clés et extrêmes").forEachIndexed { i, t ->
+            marks.addView(android.widget.RadioButton(this).apply { id = 9100 + i; text = t })
+        }
+        marks.check(9100 + editor.onionMarks)
+        box.addView(marks)
         val stylus = CheckBox(this).apply {
             text = "Stylet uniquement : le doigt déplace la vue (anti-paume)"
             isChecked = editor.stylusOnly
@@ -1004,6 +1027,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                 editor.onion = onion.isChecked
                 editor.onionPrev = prev
                 editor.onionNext = next
+                editor.onionMarks = (marks.checkedRadioButtonId - 9100).coerceIn(0, 2)
                 editor.stylusOnly = stylus.isChecked
                 savePrefs()
                 editor.notifyChanged()

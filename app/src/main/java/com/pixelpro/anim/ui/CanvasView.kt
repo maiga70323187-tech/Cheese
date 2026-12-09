@@ -187,9 +187,10 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             c.concat(viewM)
             c.clipRect(0f, 0f, p.width.toFloat(), p.height.toFloat())
             layer?.let { p.layerMatrix(it, editor.frame, tmpM); c.concat(tmpM) }
-            renderer.drawStroke(c, s, null, 1f)
+            for (st in withSymmetry(s)) renderer.drawStroke(c, st, null, 1f)
             c.restore()
         }
+        if (editor.symmetry != 0) drawSymmetryGuides(c)
         if (editor.showGrid) drawGrid(c)
         if (editor.perspective > 0) drawPerspective(c)
         if (editor.tool == Tool.ERASER && cursorX >= 0f) {
@@ -491,6 +492,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         opts.onionLayer = if (editor.onionAll) Renderer.Options.ALL else editor.layerIndex
         opts.onionPrev = editor.onionPrev
         opts.onionNext = editor.onionNext
+        opts.onionFilter = editor.onionMarks
         opts.drawBackground = true
         renderer.renderFrame(cc, p, editor.frame, opts)
         cc.restore()
@@ -831,8 +833,54 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private fun commit(s: Stroke) {
         editor.checkpoint()
         val d = editor.drawingForEdit() ?: return
-        d.strokes.add(s.copy(art = editor.currentArt))
+        for (st in withSymmetry(s)) d.strokes.add(st.copy(art = editor.currentArt))
         editor.notifyChanged()
+    }
+
+    // ---- Symétrie de dessin
+
+    private val symTools = setOf(Tool.BRUSH, Tool.LINE, Tool.POLYLINE, Tool.RECT, Tool.ELLIPSE)
+
+    /** Axe de symétrie dans le repère du calque actif (le dessin est stocké dans ce repère). */
+    private fun symmetryAxis(): FloatArray {
+        val p = editor.project
+        val pt = floatArrayOf(p.width * editor.symX, p.height * editor.symY)
+        editor.layer?.let { l ->
+            p.layerMatrix(l, editor.frame, tmpM)
+            val inv = Matrix()
+            if (tmpM.invert(inv)) inv.mapPoints(pt)
+        }
+        return pt
+    }
+
+    /** Le trait et ses copies symétriques (verticale, horizontale ou double). */
+    fun withSymmetry(s: Stroke): List<Stroke> {
+        val mode = editor.symmetry
+        if (mode == 0 || editor.tool !in symTools || s.kind == ShapeKind.TEXT) return listOf(s)
+        val a = symmetryAxis()
+        val out = arrayListOf(s)
+        if (mode == 1 || mode == 3) out += s.transformed(Matrix().apply { setScale(-1f, 1f, a[0], a[1]) })
+        if (mode == 2 || mode == 3) out += s.transformed(Matrix().apply { setScale(1f, -1f, a[0], a[1]) })
+        if (mode == 3) out += s.transformed(Matrix().apply { setScale(-1f, -1f, a[0], a[1]) })
+        return out
+    }
+
+    private val symPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0xCC1F6FEB.toInt()
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(10f, 7f), 0f)
+    }
+
+    private fun drawSymmetryGuides(c: Canvas) {
+        val p = editor.project
+        val w = p.width.toFloat(); val h = p.height.toFloat()
+        c.save()
+        c.concat(viewM)
+        val k = 1f / viewM.mapRadius(1f)
+        symPaint.strokeWidth = 1.5f * density * k
+        symPaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(10f * density * k, 7f * density * k), 0f)
+        if (editor.symmetry == 1 || editor.symmetry == 3) c.drawLine(w * editor.symX, 0f, w * editor.symX, h, symPaint)
+        if (editor.symmetry == 2 || editor.symmetry == 3) c.drawLine(0f, h * editor.symY, w, h * editor.symY, symPaint)
+        c.restore()
     }
 
     // ---- Polyligne
@@ -1081,13 +1129,42 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         val l = editor.layer ?: return
         val d = l.drawingAt(editor.frame)
         if (d == null) { host?.toast("Dessinez d'abord des contours sur cette image"); return }
-        // 1. Zone déjà peinte : changer sa couleur
+        val mode = editor.fillMode
+        // 1. Zone déjà peinte : changer sa couleur (ou la retirer)
         val region = d.strokes.indices.reversed().firstOrNull { d.strokes[it].kind == ShapeKind.REGION && d.strokes[it].containsPoint(lx, ly) }
         if (region != null) {
-            editor.checkpoint()
-            d.strokes[region] = applyFillStyle(d.strokes[region])
+            when (mode) {
+                com.pixelpro.anim.editor.FillMode.UNPAINTED -> { host?.toast("Zone déjà peinte (mode « Zones vides »)"); return }
+                com.pixelpro.anim.editor.FillMode.UNPAINT -> { editor.checkpoint(); d.strokes.removeAt(region) }
+                else -> { editor.checkpoint(); d.strokes[region] = applyFillStyle(d.strokes[region]) }
+            }
             editor.notifyChanged()
             return
+        }
+        // Forme fermée déjà remplie (rectangle, ellipse…)
+        val filledShape = d.strokes.indices.reversed().firstOrNull {
+            val s = d.strokes[it]
+            s.kind != ShapeKind.TEXT && s.kind != ShapeKind.REGION && s.fillColor != null && s.containsPoint(lx, ly)
+        }
+        when (mode) {
+            com.pixelpro.anim.editor.FillMode.UNPAINT -> {
+                if (filledShape == null) { host?.toast("Rien à dépeindre ici"); return }
+                editor.checkpoint()
+                d.strokes[filledShape] = d.strokes[filledShape].copy(fillColor = null, fillColor2 = null)
+                editor.notifyChanged()
+                return
+            }
+            com.pixelpro.anim.editor.FillMode.REPAINT -> {
+                if (filledShape == null) { host?.toast("Mode « Repeindre » : touchez une zone déjà peinte"); return }
+                editor.checkpoint()
+                d.strokes[filledShape] = applyFillStyle(d.strokes[filledShape])
+                editor.notifyChanged()
+                return
+            }
+            com.pixelpro.anim.editor.FillMode.UNPAINTED -> if (filledShape != null && !enclosesOtherLineAt(d.strokes, filledShape, lx, ly)) {
+                host?.toast("Zone déjà peinte (mode « Zones vides »)"); return
+            }
+            else -> {}
         }
         // 2. Forme fermée unique (rectangle, ellipse, tracé refermé)
         val single = d.strokes.indices.reversed().firstOrNull {

@@ -10,9 +10,17 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-2.5.0.apk`](dist/PixelProAnim-2.5.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-2.6.0.apk`](dist/PixelProAnim-2.6.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
+
+## Nouveautés v2.6.0 (d'après la présentation de Harmony 24)
+
+- **Guides de symétrie** : verticale, horizontale ou double (pastille du pinceau et des formes) ; le trait est reproduit en miroir autour du centre de la feuille.
+- **Modes du pot de peinture** : Peindre, Zones vides (ne touche pas aux zones déjà peintes), Repeindre (seulement les zones déjà peintes), Dépeindre.
+- **Marqueurs de dessins** : appui long sur une image › « Marquer le dessin » : Clé, Extrême ou Intervalle (pastille C / E / I sur la miniature). La pelure d'oignon et le feuilletage peuvent ne montrer que les clés, ou les clés et extrêmes (menu ⋮ › Options).
+- **Direction artistique blanc et bleu** sur toute l'application.
+- Analyse détaillée de la vidéo et des écarts restants : [docs/analyse-video-harmony-24.md](docs/analyse-video-harmony-24.md).
 
 ## Nouvelle interface (v2.5.0)
 
@@ -29,7 +37,7 @@ Direction artistique « carnet à feuilleter », pensée pour le téléphone et 
 - le mode **pro** (feuille d'exposition des calques, clés, sons) reste à un geste : bouton Calques ;
 - **accueil** : cartes de projets avec badges durée / cadence, barre du bas avec grand bouton « + ».
 
-## Fonctions (v2.5.0)
+## Fonctions (v2.6.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :

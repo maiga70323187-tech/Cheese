@@ -23,6 +23,7 @@ import com.pixelpro.anim.model.Drawing
 import com.pixelpro.anim.model.FillType
 import com.pixelpro.anim.model.Fonts
 import com.pixelpro.anim.model.Layer
+import com.pixelpro.anim.model.Marks
 import com.pixelpro.anim.model.LayerEffects
 import com.pixelpro.anim.model.LayerType
 import com.pixelpro.anim.model.Project
@@ -43,6 +44,8 @@ class Renderer {
         var onionLayer: Int = -1,
         var onionPrev: Int = 2,
         var onionNext: Int = 1,
+        /** Filtre des marqueurs : 0 = tous les dessins, 1 = clés, 2 = clés et extrêmes. */
+        var onionFilter: Int = 0,
         var drawBackground: Boolean = true,
     ) {
         companion object {
@@ -277,16 +280,19 @@ class Renderer {
 
     private fun drawOnion(c: Canvas, p: Project, layer: Layer, frame: Int, opt: Options) {
         val key = layer.keyAt(frame)
+        fun ok(f: Int) = Marks.accepts(opt.onionFilter, layer.drawings[f]?.mark ?: 0)
         var k: Int? = if (key != null) layer.drawings.lowerKey(key) else null
-        for (n in 0 until opt.onionPrev) {
+        var n = 0
+        while (n < opt.onionPrev) {
             val kk = k ?: break
-            drawLayer(c, p, layer, kk, (0.42f - n * 0.11f).coerceAtLeast(0.08f), ONION_PREV, kk)
+            if (ok(kk)) { drawLayer(c, p, layer, kk, (0.42f - n * 0.11f).coerceAtLeast(0.08f), ONION_PREV, kk); n++ }
             k = layer.drawings.lowerKey(kk)
         }
         var nk: Int? = layer.drawings.higherKey(frame)
-        for (n in 0 until opt.onionNext) {
+        n = 0
+        while (n < opt.onionNext) {
             val kk = nk ?: break
-            drawLayer(c, p, layer, kk, (0.42f - n * 0.11f).coerceAtLeast(0.08f), ONION_NEXT, kk)
+            if (ok(kk)) { drawLayer(c, p, layer, kk, (0.42f - n * 0.11f).coerceAtLeast(0.08f), ONION_NEXT, kk); n++ }
             nk = layer.drawings.higherKey(kk)
         }
     }

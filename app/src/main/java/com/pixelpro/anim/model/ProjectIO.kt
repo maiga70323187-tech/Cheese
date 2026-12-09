@@ -76,7 +76,7 @@ object ProjectIO {
             index[d] = i
             val sa = JSONArray()
             d.strokes.forEach { sa.put(strokeToJson(it)) }
-            pa.put(JSONObject().put("n", d.name).put("s", sa))
+            pa.put(JSONObject().put("n", d.name).put("s", sa).apply { if (d.mark != 0) put("m", d.mark) })
         }
         lo.put("pool", pa)
         lo.put("exposure", JSONArray().apply { l.drawings.forEach { (f, d) -> put(JSONArray().put(f).put(index[d])) } })
@@ -228,6 +228,7 @@ object ProjectIO {
             val pool = (0 until pa.length()).map { j ->
                 val dob = pa.getJSONObject(j)
                 val d = Drawing(dob.optString("n", ""))
+                d.mark = dob.optInt("m", 0)
                 val sa = dob.optJSONArray("s") ?: JSONArray()
                 for (k in 0 until sa.length()) d.strokes.add(strokeFromJson(sa.getJSONObject(k)))
                 d

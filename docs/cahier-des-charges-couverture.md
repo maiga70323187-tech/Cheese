@@ -1,4 +1,4 @@
-# Couverture du cahier des charges (version 2.5.0)
+# Couverture du cahier des charges (version 2.6.0)
 
 **Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
 **Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
@@ -242,3 +242,14 @@ Refonte de la direction artistique et de la prise en main, sur le modèle des ap
 | Accueil | Cartes avec badges durée / cadence, barre du bas avec bouton « + » |
 
 À vérifier sur téléphone réel : fluidité de la bande d'images sur les longs projets (miniatures recalculées en tâche de fond).
+
+## Apports de Harmony 24 (v2.6)
+
+Fonctions repérées dans la vidéo de présentation de Harmony 24 (analyse complète : [analyse-video-harmony-24.md](analyse-video-harmony-24.md)).
+
+| Fonction | État | Réalisation |
+|---|---|---|
+| Guides de symétrie | ✅ partiel | Verticale, horizontale, double ; axe au centre de la feuille (pas encore déplaçable ni verrouillable) ; pinceau et formes |
+| Marqueurs de dessins | ✅ | Clé / Extrême / Intervalle, pastille sur la miniature, conservés à l'enregistrement et à l'annulation |
+| Pelure et feuilletage filtrés | ✅ | Tous les dessins, seulement les clés, ou clés et extrêmes |
+| Modes du pot de peinture | ✅ partiel | Peindre, Zones vides, Repeindre, Dépeindre ; « Trait invisible » non réalisé |

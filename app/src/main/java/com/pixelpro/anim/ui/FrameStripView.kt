@@ -159,6 +159,15 @@ class FrameStripView(context: Context, private val editor: Editor) : View(contex
             stroke.strokeWidth = if (cur) 2.5f * d else d
             stroke.color = if (cur) ACCENT else 0x2614213D
             c.drawRoundRect(r, rad, rad, stroke)
+            // Marqueur du dessin qui commence ici (calque actif) : pastille en bas à gauche
+            val mk = editor.layer?.drawings?.get(f)?.mark ?: 0
+            if (mk != 0) {
+                r.set(x + 3 * d, pad + ch - 15 * d, x + 17 * d, pad + ch - 2 * d)
+                fill.color = com.pixelpro.anim.model.Marks.COLORS[mk]
+                c.drawRoundRect(r, 4 * d, 4 * d, fill)
+                badge.color = 0xFFFFFFFF.toInt()
+                c.drawText(com.pixelpro.anim.model.Marks.SHORT[mk], r.centerX(), r.bottom - 3.5f * d, badge)
+            }
             // Numéro d'image (pastille en haut à droite)
             val label = (f + 1).toString()
             val bw = max(16 * d, badge.measureText(label) + 8 * d)

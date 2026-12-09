@@ -66,11 +66,15 @@ class Editor(initial: Project) {
     var brushStyle = BrushStyle.SMOOTH
     var fillType = FillType.SOLID
     var fillGap = 8f
+    /** Mode du pot de peinture (peindre, zones vides seulement, repeindre, dépeindre). */
+    var fillMode = FillMode.PAINT
     var textFont = 1
     var textSize = 96f
     var onion = true
     var onionPrev = 2
     var onionNext = 1
+    /** Pelure d'oignon et feuilletage limités aux dessins marqués : 0 = tous, 1 = clés, 2 = clés et extrêmes. */
+    var onionMarks = 0
     var stylusOnly = false
     var playing = false
     var pivotMode = false
@@ -95,6 +99,11 @@ class Editor(initial: Project) {
     var motionPath: FloatArray? = null
     var showGrid = false
     var mirrorView = false
+    /** Symétrie de dessin : 0 = non, 1 = axe vertical, 2 = axe horizontal, 3 = double. */
+    var symmetry = 0
+    /** Position de l'axe de symétrie (fraction de la largeur / hauteur de la feuille). */
+    var symX = 0.5f
+    var symY = 0.5f
 
     private val undoStack = ArrayDeque<Project>()
     private val redoStack = ArrayDeque<Project>()
@@ -202,7 +211,7 @@ class Editor(initial: Project) {
         }
         val src = l.drawingAt(f)
         val name = l.nextDrawingName()
-        l.drawings[f] = if (duplicate && src != null) src.copy(name) else Drawing(name)
+        l.drawings[f] = if (duplicate && src != null) src.copy(name).also { it.mark = 0 } else Drawing(name)
         if (f >= project.frameCount) project.frameCount = f + 1
         frame = f
         clearSelection()
@@ -220,6 +229,17 @@ class Editor(initial: Project) {
         l.drawings[f] = Drawing(l.nextDrawingName())
         frame = f
         clearSelection()
+        notifyChanged()
+        return true
+    }
+
+    /** Marque le dessin exposé sur l'image courante (clé, extrême, intervalle ou aucun). */
+    fun setMark(mark: Int): Boolean {
+        val l = layer ?: return false
+        val d = l.drawingAt(frame) ?: return false
+        if (l.locked) return false
+        checkpoint()
+        d.mark = mark
         notifyChanged()
         return true
     }
@@ -1115,4 +1135,15 @@ class Editor(initial: Project) {
     companion object {
         const val MAX_UNDO = 40
     }
+}
+
+/** Noms des modes de symétrie de dessin. */
+val SYMMETRY_NAMES = listOf("non", "verticale", "horizontale", "double")
+
+/** Modes du pot de peinture. */
+enum class FillMode(val label: String, val hint: String) {
+    PAINT("Peindre", "Peint la zone touchée ; une zone déjà peinte change de couleur"),
+    UNPAINTED("Zones vides", "Ne peint que les zones encore vides : impossible de recouvrir une couleur par erreur"),
+    REPAINT("Repeindre", "Change seulement la couleur des zones déjà peintes"),
+    UNPAINT("Dépeindre", "Retire la couleur de la zone touchée"),
 }

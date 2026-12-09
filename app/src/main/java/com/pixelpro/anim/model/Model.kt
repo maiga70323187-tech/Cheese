@@ -311,7 +311,9 @@ fun distToSegment(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Flo
  */
 class Drawing(var name: String = "", val strokes: MutableList<Stroke> = mutableListOf()) {
     constructor(strokes: MutableList<Stroke>) : this("", strokes)
-    fun copy(newName: String = name) = Drawing(newName, strokes.toMutableList())
+    /** Marqueur d'animateur : 0 = aucun, 1 = clé, 2 = extrême (breakdown), 3 = intervalle. */
+    var mark: Int = 0
+    fun copy(newName: String = name) = Drawing(newName, strokes.toMutableList()).also { it.mark = mark }
 }
 
 /** Interpolation vers la clé suivante. */
@@ -772,3 +774,16 @@ class Project(
 
 /** Rectangle entier utilitaire (évite une dépendance aux API récentes). */
 fun RectF.toRectInt() = Rect(floor(left).toInt(), floor(top).toInt(), ceil(right).toInt(), ceil(bottom).toInt())
+
+/** Marqueurs de dessins (repérage des clés, extrêmes et intervalles). */
+object Marks {
+    val NAMES = listOf("Aucun", "Clé", "Extrême", "Intervalle")
+    val SHORT = listOf("", "C", "E", "I")
+    val COLORS = listOf(0, 0xFF14213D.toInt(), 0xFF1F6FEB.toInt(), 0xFF8EB4F0.toInt())
+    /** Le dessin passe-t-il le filtre (0 = tous, 1 = clés, 2 = clés et extrêmes) ? */
+    fun accepts(filter: Int, mark: Int) = when (filter) {
+        1 -> mark == 1
+        2 -> mark == 1 || mark == 2
+        else -> true
+    }
+}
