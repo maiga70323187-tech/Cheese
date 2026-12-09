@@ -117,7 +117,7 @@ class EditorDialogs(private val h: DialogHost) {
 
     private fun button(t: String, onClick: () -> Unit) = Button(a).apply { text = t; isAllCaps = false; setOnClickListener { onClick() } }
 
-    private fun swatch(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 8 * dp; setStroke(px(1), 0x55FFFFFF) }
+    private fun swatch(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 8 * dp; setStroke(px(1), 0x3314213D) }
 
     private fun fmtF(v: Float) = if (v == v.roundToInt().toFloat()) v.roundToInt().toString() else String.format(java.util.Locale.US, "%.2f", v)
 
@@ -792,15 +792,15 @@ class EditorDialogs(private val h: DialogHost) {
     @android.annotation.SuppressLint("ViewConstructor", "ClickableViewAccessibility")
     class CurveView(ctx: android.content.Context, private val v: FloatArray) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
-        private val grid = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF; style = android.graphics.Paint.Style.STROKE; strokeWidth = d }
+        private val grid = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x2214213D; style = android.graphics.Paint.Style.STROKE; strokeWidth = d }
         private val curve = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = ACCENT; style = android.graphics.Paint.Style.STROKE; strokeWidth = 3 * d }
-        private val handle = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF4FC3F7.toInt() }
+        private val handle = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1F6FEB.toInt() }
         private var drag = -1
         private val pad get() = 18 * d
         private fun sx(x: Float) = pad + x * (width - 2 * pad)
         private fun sy(y: Float) = height - pad - y * (height - 2 * pad) * 0.8f - (height - 2 * pad) * 0.1f
         override fun onDraw(c: android.graphics.Canvas) {
-            c.drawColor(0xFF1B1C21.toInt())
+            c.drawColor(0xFFF3F6FB.toInt())
             c.drawRect(sx(0f), sy(1f), sx(1f), sy(0f), grid)
             val path = android.graphics.Path()
             path.moveTo(sx(0f), sy(0f))
@@ -827,8 +827,8 @@ class EditorDialogs(private val h: DialogHost) {
     companion object {
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-        private const val ACCENT = 0xFFF5A623.toInt()
-        private const val TEXT = 0xFFE8E8E8.toInt()
-        private const val DIM = 0xFF9AA0AA.toInt()
+        private const val ACCENT = 0xFF1F6FEB.toInt()
+        private const val TEXT = 0xFF172033.toInt()
+        private const val DIM = 0xFF6B7689.toInt()
     }
 }

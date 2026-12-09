@@ -49,9 +49,9 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
-    private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE8E8E8.toInt(); textSize = 12 * sp }
-    private val small = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9AA0AA.toInt(); textSize = 9.5f * sp }
-    private val keyText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF15161A.toInt(); textSize = 9.5f * sp; isFakeBoldText = true }
+    private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF172033.toInt(); textSize = 12 * sp }
+    private val small = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF6B7689.toInt(); textSize = 9.5f * sp }
+    private val keyText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 9.5f * sp; isFakeBoldText = true }
     private val diamond = Path()
 
     private val tracks get() = editor.project.audioTracks
@@ -175,7 +175,7 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
         val p = editor.project
         val w = width.toFloat()
         val h = height.toFloat()
-        fill.color = 0xFF1B1C21.toInt()
+        fill.color = 0xFFF3F6FB.toInt()
         c.drawRect(0f, 0f, w, h, fill)
 
         val firstCol = max(0, (sx / cellW).toInt())
@@ -195,18 +195,18 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
             for (col in firstCol..lastCol) {
                 val x = labelW + col * cellW - sx
                 fill.color = when {
-                    col >= p.frameCount -> 0xFF111216.toInt()
-                    (col / 6) % 2 == 1 -> 0xFF22242A.toInt()
-                    else -> 0xFF26282F.toInt()
+                    col >= p.frameCount -> 0xFFE3E8F0.toInt()
+                    (col / 6) % 2 == 1 -> 0xFFF0F4FA.toInt()
+                    else -> 0xFFFFFFFF.toInt()
                 }
                 c.drawRect(x, top, x + cellW, top + rowH, fill)
                 if (col >= p.frameCount) continue
                 when (layer.type) {
                     LayerType.IMAGE, LayerType.PARTICLES, LayerType.CAMERA -> {
                         fill.color = when (layer.type) {
-                            LayerType.IMAGE -> 0xFF3F6E8C.toInt()
-                            LayerType.PARTICLES -> 0xFF6A4C93.toInt()
-                            else -> 0xFF2E7D32.toInt()
+                            LayerType.IMAGE -> 0xFF7FA7D9.toInt()
+                            LayerType.PARTICLES -> 0xFF9C8ADE.toInt()
+                            else -> 0xFF5FB98A.toInt()
                         }
                         c.drawRect(x, mid - 3 * d, x + cellW, mid + 3 * d, fill)
                     }
@@ -214,19 +214,19 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
                         val dr = layer.drawings[col]
                         if (dr != null) {
                             if (names != null && names.containsKey(dr)) {
-                                fill.color = 0xFFF5A623.toInt()
+                                fill.color = 0xFF1F6FEB.toInt()
                                 c.drawRoundRect(x + 2 * d, mid - 7 * d, x + cellW - 2 * d, mid + 7 * d, 4 * d, 4 * d, fill)
                                 val s = dr.name.take(2)
                                 c.drawText(s, x + (cellW - keyText.measureText(s)) / 2f, mid + 3.5f * d, keyText)
                             } else if (dr.strokes.isEmpty()) {
-                                stroke.color = 0xFFBFC5CE.toInt()
+                                stroke.color = 0xFF8C97AB.toInt()
                                 c.drawCircle(x + cellW / 2f, mid, 4.5f * d, stroke)
                             } else {
-                                fill.color = 0xFFE8E8E8.toInt()
+                                fill.color = 0xFF14213D.toInt()
                                 c.drawCircle(x + cellW / 2f, mid, 5f * d, fill)
                             }
                         } else if (layer.drawingAt(col) != null) {
-                            fill.color = 0xFF7D838D.toInt()
+                            fill.color = 0xFFA9B4C6.toInt()
                             c.drawRect(x, mid - 1.5f * d, x + cellW, mid + 1.5f * d, fill)
                         }
                     }
@@ -238,29 +238,29 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
                     diamond.reset()
                     diamond.moveTo(cx, cy - r); diamond.lineTo(cx + r, cy); diamond.lineTo(cx, cy + r); diamond.lineTo(cx - r, cy); diamond.close()
                     fill.color = when (t.interp) {
-                        Interp.LINEAR -> 0xFF4FC3F7.toInt()
+                        Interp.LINEAR -> 0xFF0EA5E9.toInt()
                         Interp.HOLD -> 0xFFEF5350.toInt()
-                        else -> 0xFFB388FF.toInt()
+                        else -> 0xFF8B5CF6.toInt()
                     }
                     c.drawPath(diamond, fill)
                 }
-                stroke.color = 0xFF15161A.toInt()
+                stroke.color = 0x1414213D
                 c.drawLine(x, top, x, top + rowH, stroke)
             }
             if (li == editor.layerIndex) {
-                fill.color = 0x26F5A623
+                fill.color = 0x221F6FEB
                 c.drawRect(labelW, top, w, top + rowH, fill)
             }
-            stroke.color = 0xFF15161A.toInt()
+            stroke.color = 0x1414213D
             c.drawLine(labelW, top + rowH, w, top + rowH, stroke)
         }
         // ---- Piste son (forme d'onde)
         for ((ti, audio) in p.audioTracks.withIndex()) {
             val top = headerH + (rows + ti) * rowH - sy
             val mid = top + rowH / 2f
-            fill.color = 0xFF1E2A2E.toInt()
+            fill.color = 0xFFEAF6F4.toInt()
             c.drawRect(labelW, top, w, top + rowH, fill)
-            fill.color = if (ti == 0) 0xFF4DB6AC.toInt() else 0xFF7986CB.toInt()
+            fill.color = if (ti == 0) 0xFF14B8A6.toInt() else 0xFF6366F1.toInt()
             for (col in firstCol..min(lastCol, p.frameCount - 1)) {
                 val lv = audio.levelAtFrame(col, p.fps)
                 if (lv <= 0f) continue
@@ -276,13 +276,13 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
         if (cx + cellW > labelW) {
             c.save()
             c.clipRect(labelW, 0f, w, h)
-            fill.color = 0x40F5A623
+            fill.color = 0x331F6FEB
             c.drawRect(cx, headerH, cx + cellW, h, fill)
             c.restore()
         }
 
         // ---- En-tête (numéros d'images et repères)
-        fill.color = 0xFF15161A.toInt()
+        fill.color = 0xFFFFFFFF.toInt()
         c.drawRect(0f, 0f, w, headerH, fill)
         c.save()
         c.clipRect(labelW, 0f, w, headerH)
@@ -295,16 +295,16 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
             }
             if (n == 1 || n % 5 == 0 || col == editor.frame) {
                 val s = n.toString()
-                small.color = if (col == editor.frame) 0xFF15161A.toInt() else 0xFF9AA0AA.toInt()
+                small.color = if (col == editor.frame) 0xFFFFFFFF.toInt() else 0xFF6B7689.toInt()
                 if (col == editor.frame) {
-                    fill.color = 0xFFF5A623.toInt()
+                    fill.color = 0xFF1F6FEB.toInt()
                     c.drawRoundRect(x + 1, 2 * d, x + cellW - 1, headerH - 2 * d, 4 * d, 4 * d, fill)
                 }
                 c.drawText(s, x + (cellW - small.measureText(s)) / 2f, headerH - 7 * d, small)
             }
         }
         c.restore()
-        small.color = 0xFF9AA0AA.toInt()
+        small.color = 0xFF6B7689.toInt()
         val mk = p.markers.floorEntry(editor.frame)?.value
         c.drawText(TextUtils.ellipsize(if (mk != null) "🚩 $mk" else "${p.fps} i/s", small, labelW - 10 * d, TextUtils.TruncateAt.END).toString(), 8 * d, headerH - 7 * d, small)
 
@@ -316,7 +316,7 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
             val layer = p.layers[li]
             val top = headerH + row * rowH - sy
             if (top > h || top + rowH < headerH) continue
-            fill.color = if (li == editor.layerIndex) 0xFF3A3020.toInt() else 0xFF24262D.toInt()
+            fill.color = if (li == editor.layerIndex) 0xFFDCE8FD.toInt() else 0xFFFFFFFF.toInt()
             c.drawRect(0f, top, labelW, top + rowH, fill)
             val base = top + rowH / 2f + 4.5f * sp
             text.alpha = if (layer.visible) 255 else 110
@@ -334,18 +334,18 @@ class TimelineView(context: Context, private val editor: Editor) : View(context)
             text.alpha = if (layer.locked) 255 else 70
             c.drawText(if (layer.locked) "🔒" else "🔓", labelW - iconW + 2 * d, base, text)
             text.alpha = 255
-            stroke.color = 0xFF15161A.toInt()
+            stroke.color = 0x1414213D
             c.drawLine(0f, top + rowH, labelW, top + rowH, stroke)
         }
         for ((ti, audio) in p.audioTracks.withIndex()) {
             val top = headerH + (rows + ti) * rowH - sy
-            fill.color = 0xFF1E2A2E.toInt()
+            fill.color = 0xFFEAF6F4.toInt()
             c.drawRect(0f, top, labelW, top + rowH, fill)
             val name = TextUtils.ellipsize((if (ti == 0) "🎙 " else "🎵 ") + audio.name, text, labelW - 10 * d, TextUtils.TruncateAt.END).toString()
             c.drawText(name, 6 * d, top + rowH / 2f + 4.5f * sp, text)
         }
         c.restore()
-        stroke.color = 0xFF0E0F13.toInt()
+        stroke.color = 0x2614213D
         c.drawLine(labelW, 0f, labelW, h, stroke)
     }
 }

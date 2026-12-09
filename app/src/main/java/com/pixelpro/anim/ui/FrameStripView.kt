@@ -157,15 +157,15 @@ class FrameStripView(context: Context, private val editor: Editor) : View(contex
             thumbs[f]?.let { c.save(); c.clipRect(r); c.drawBitmap(it, x, pad, null); c.restore() }
             val cur = f == editor.frame
             stroke.strokeWidth = if (cur) 2.5f * d else d
-            stroke.color = if (cur) ACCENT else 0x33FFFFFF
+            stroke.color = if (cur) ACCENT else 0x2614213D
             c.drawRoundRect(r, rad, rad, stroke)
             // Numéro d'image (pastille en haut à droite)
             val label = (f + 1).toString()
             val bw = max(16 * d, badge.measureText(label) + 8 * d)
             r.set(x + cw - bw - 2 * d, pad + 2 * d, x + cw - 2 * d, pad + 15 * d)
-            fill.color = if (cur) ACCENT else 0xCC2A2B30.toInt()
+            fill.color = if (cur) ACCENT else 0xCC33405A.toInt()
             c.drawRoundRect(r, 4 * d, 4 * d, fill)
-            badge.color = if (cur) 0xFF15161A.toInt() else 0xFFFFFFFF.toInt()
+            badge.color = 0xFFFFFFFF.toInt()
             c.drawText(label, r.centerX(), r.bottom - 3.5f * d, badge)
         }
         // Case « + »
@@ -173,12 +173,12 @@ class FrameStripView(context: Context, private val editor: Editor) : View(contex
         if (x < width) {
             r.set(x, pad, x + cw * 0.7f, pad + ch)
             stroke.strokeWidth = 1.5f * d
-            stroke.color = 0x55FFFFFF
+            stroke.color = 0x6614213D
             stroke.pathEffect = android.graphics.DashPathEffect(floatArrayOf(5 * d, 4 * d), 0f)
             c.drawRoundRect(r, rad, rad, stroke)
             stroke.pathEffect = null
             val s = min(r.width(), r.height()) * 0.45f
-            Icons.draw(c, "plus", RectF(r.centerX() - s / 2, r.centerY() - s / 2, r.centerX() + s / 2, r.centerY() + s / 2), 0xFFE8E8E8.toInt(), 2.2f)
+            Icons.draw(c, "plus", RectF(r.centerX() - s / 2, r.centerY() - s / 2, r.centerX() + s / 2, r.centerY() + s / 2), ACCENT, 2.2f)
         }
     }
 
@@ -241,7 +241,7 @@ class FrameStripView(context: Context, private val editor: Editor) : View(contex
     }
 
     companion object {
-        const val ACCENT = 0xFFF5A623.toInt()
-        const val STRIP_BG = 0xFF1E1F23.toInt()
+        const val ACCENT = Theme.ACCENT
+        const val STRIP_BG = 0xFFF3F6FB.toInt()
     }
 }

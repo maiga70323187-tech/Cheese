@@ -18,7 +18,7 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 Direction artistique « carnet à feuilleter », pensée pour le téléphone et les débutants :
 
-- **fond sombre et plat**, icônes au trait dessinées pour l'application, **un seul accent** orange (identité PixelPro) ;
+- **blanc et bleu** : barres blanches, fond bleuté autour de la feuille, accent bleu PixelPro (#1F6FEB), titres bleu nuit, icônes au trait dessinées pour l'application ;
 - **barre du haut** : retour, annuler / rétablir, dupliquer l'image, pelure d'oignon, menu ⋮ ;
 - **5 outils principaux** (pinceau, gomme, lasso, remplir, texte) + formes + « plus d'outils » (transformer, os, pipette, tampon) ; à droite, la **taille du trait** et la **couleur** ;
 - **toucher l'outil actif** ouvre ses réglages (taille, opacité, lissage, style) ;

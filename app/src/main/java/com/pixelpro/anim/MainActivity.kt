@@ -240,8 +240,10 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         uiBars.add(top); uiBars.add(tools)
         root.addView(top, LinearLayout.LayoutParams(MATCH, px(48)))
         root.addView(tools, LinearLayout.LayoutParams(MATCH, px(54)))
+        root.addView(divider())
         root.addView(optionsPanelView(), LinearLayout.LayoutParams(MATCH, WRAP))
         root.addView(canvasArea(cv), LinearLayout.LayoutParams(MATCH, 0, 1f))
+        root.addView(divider())
         root.addView(tl, LinearLayout.LayoutParams(MATCH, px(150)))
         root.addView(transportBar(), LinearLayout.LayoutParams(MATCH, px(44)))
         root.addView(fs, LinearLayout.LayoutParams(MATCH, px(68)))
@@ -277,7 +279,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             tooltipText = desc
             isClickable = true
             background = android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, Theme.round(Color.WHITE, 10 * dp))
+                android.content.res.ColorStateList.valueOf(Theme.RIPPLE), null, Theme.round(Color.WHITE, 10 * dp))
             setOnClickListener { onClick() }
             onLong?.let { l -> setOnLongClickListener { l(); true } }
             layoutParams = LinearLayout.LayoutParams(px(sizeDp), px(sizeDp)).apply { setMargins(px(2), px(2), px(2), px(2)) }
@@ -292,8 +294,10 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         val color = when { selected -> Theme.ON_ACCENT; lit -> Theme.ACCENT; else -> Theme.ICON }
         if (dr == null || dr.name != name || dr.color != color) v.setImageDrawable(Icons.IconDrawable(name, color, px(22)))
         v.background = if (selected) Theme.round(Theme.ACCENT, 10 * dp)
-        else android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), null, Theme.round(Color.WHITE, 10 * dp))
+        else android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Theme.RIPPLE), null, Theme.round(Color.WHITE, 10 * dp))
     }
+
+    private fun divider() = View(this).apply { setBackgroundColor(Theme.LINE); layoutParams = LinearLayout.LayoutParams(MATCH, px(1)) }
 
     private fun spacer() = View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
 
@@ -346,7 +350,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
             override fun onDraw(c: android.graphics.Canvas) {
                 val r = min(width, height) / 2f - px(3)
-                p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = dp; p.color = 0x55FFFFFF
+                p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = dp; p.color = 0x5514213D
                 c.drawCircle(width / 2f, height / 2f, r, p)
                 p.style = android.graphics.Paint.Style.FILL; p.color = Theme.ICON
                 val k = (kotlin.math.sqrt(editor.brushSize / 120f)).coerceIn(0.08f, 1f)
@@ -424,7 +428,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         val sc = HorizontalScrollView(this).apply {
             addView(ll)
             isHorizontalScrollBarEnabled = false
-            background = Theme.pill(0xEE2E3036.toInt())
+            background = Theme.pill(0xF7FFFFFF.toInt())
             elevation = 6 * dp
             visibility = View.GONE
         }
@@ -681,7 +685,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         styleIcon("sound", false, editor.project.audioTracks.isNotEmpty())
         val p = editor.project
         frameLabel?.text = String.format(Locale.FRANCE, "%d / %d", editor.frame + 1, p.frameCount)
-        colorDot?.background = Theme.circle(editor.color or (0xFF shl 24), px(2), 0xCCFFFFFF.toInt())
+        colorDot?.background = Theme.circle(editor.color or (0xFF shl 24), px(2), Theme.ACCENT_SOFT)
         sizeDot?.invalidate()
         refreshContext()
     }
@@ -1064,7 +1068,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                     toast("Couleur ajoutée à la palette")
                 }
             } else View(this).apply {
-                background = Theme.circle(c, if (c == editor.color) px(3) else px(1), if (c == editor.color) Theme.ACCENT else 0x44FFFFFF)
+                background = Theme.circle(c, if (c == editor.color) px(3) else px(1), if (c == editor.color) Theme.ACCENT else 0x3314213D)
                 contentDescription = String.format("Couleur #%06X", c and 0xFFFFFF)
                 setOnClickListener { setColor(c); sheet.dialog.dismiss() }
                 setOnLongClickListener { sheet.dialog.dismiss(); paletteOptions(c); true }
@@ -1689,12 +1693,12 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         private const val REQ_AUDIO = 42
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-        private const val BG = 0xFF121318.toInt()
-        private const val PANEL = 0xFF1B1C21.toInt()
-        private const val PANEL2 = 0xFF2A2C33.toInt()
-        private const val ACCENT = 0xFFF5A623.toInt()
-        private const val TEXT = 0xFFE8E8E8.toInt()
-        private const val TEXT_DIM = 0xFF9AA0AA.toInt()
+        private const val BG = Theme.BG
+        private const val PANEL = Theme.BAR
+        private const val PANEL2 = Theme.CHIP
+        private const val ACCENT = Theme.ACCENT
+        private const val TEXT = Theme.TEXT
+        private const val TEXT_DIM = Theme.TEXT_DIM
     }
 }
 

@@ -76,7 +76,7 @@ object ProjectDialogs {
         }
         val scroll = ScrollView(a).apply { addView(box) }
         fun label(t: String) = TextView(a).apply {
-            text = t; setTextColor(0xFFF5A623.toInt()); textSize = 13f; setPadding(0, px(12), 0, px(4))
+            text = t; setTextColor(0xFF1F6FEB.toInt()); textSize = 13f; setPadding(0, px(12), 0, px(4))
         }
 
         var nameEdit: EditText? = null
@@ -103,7 +103,7 @@ object ProjectDialogs {
         rgFps.check(2000 + (if (curFps >= 0) curFps else 1))
         box.addView(rgFps)
         box.addView(TextView(a).apply {
-            setTextColor(0xFF9AA0AA.toInt()); textSize = 11f
+            setTextColor(0xFF6B7689.toInt()); textSize = 11f
             text = "12 i/s = animation « en deux » classique, fluide et économe en dessins. 24/25 i/s = cinéma / TV."
         })
 

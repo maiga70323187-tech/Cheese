@@ -231,6 +231,7 @@ Refonte de la direction artistique et de la prise en main, sur le modèle des ap
 
 | Élément | Réalisation |
 |---|---|
+| Couleurs | Blanc et bleu : barres blanches, fond bleuté, accent bleu #1F6FEB, titres bleu nuit #14213D, timeline claire |
 | Barre d'outils | 5 outils principaux + formes + « plus d'outils », icônes au trait, outil actif sur fond accent |
 | Réglages de l'outil | Toucher l'outil actif ou le rond de taille : taille, opacité, lissage, style |
 | Options contextuelles | Pastille flottante au bas de la feuille |

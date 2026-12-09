@@ -101,6 +101,7 @@ class HomeActivity : Activity() {
     // ------------------------------------------------------------------ Interface
 
     private fun rounded(color: Int, r: Float = 12f) = GradientDrawable().apply { setColor(color); cornerRadius = r * dp }
+    private fun outlined(color: Int, r: Float = 12f) = GradientDrawable().apply { setColor(color); cornerRadius = r * dp; setStroke(px(1), 0x2214213D) }
 
     private fun text(t: String, size: Float, color: Int = TEXT, bold: Boolean = false) = TextView(this).apply {
         text = t
@@ -149,7 +150,7 @@ class HomeActivity : Activity() {
         root.addView(text("🧍 Mes personnages" + if (loading) "" else "  (${characters.size})", 16f, TEXT, true).apply { setPadding(0, px(18), 0, px(4)) })
         root.addView(text("Créez, riggez et réutilisez vos personnages dans tous vos projets (Menu › Insérer un personnage).", 12f, TEXT_DIM).apply { setPadding(0, 0, 0, px(6)) })
         val charRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        charRow.addView(text("＋\nNouveau\npersonnage", 13f, 0xFF15161A.toInt(), true).apply {
+        charRow.addView(text("＋\nNouveau\npersonnage", 13f, 0xFFFFFFFF.toInt(), true).apply {
             gravity = Gravity.CENTER
             background = rounded(ACCENT)
             setOnClickListener { newCharacter() }
@@ -183,7 +184,7 @@ class HomeActivity : Activity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xFF18191C.toInt())
+            setBackgroundColor(0xFFFFFFFF.toInt()); elevation = 8 * dp
         }
         fun navItem(icon: String, label: String, color: Int, onClick: () -> Unit) = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -195,7 +196,7 @@ class HomeActivity : Activity() {
             addView(text(label, 10.5f, color).apply { gravity = Gravity.CENTER })
         }
         bar.addView(navItem("home", "Accueil", ACCENT) { }, LinearLayout.LayoutParams(0, MATCH, 1f))
-        bar.addView(text("＋", 24f, 0xFF15161A.toInt(), true).apply {
+        bar.addView(text("＋", 24f, 0xFFFFFFFF.toInt(), true).apply {
             gravity = Gravity.CENTER
             background = rounded(ACCENT, 24f)
             contentDescription = "Nouveau projet"
@@ -250,7 +251,7 @@ class HomeActivity : Activity() {
             setOnClickListener { if (info.broken) showOptions(info) else open(info.file) }
             setOnLongClickListener { showOptions(info); true }
         }
-        val frame = android.widget.FrameLayout(this).apply { background = rounded(0xFFFFFFFF.toInt(), 12f); clipToOutline = true }
+        val frame = android.widget.FrameLayout(this).apply { background = outlined(0xFFFFFFFF.toInt(), 12f); clipToOutline = true }
         val thumb = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = info.name
@@ -270,7 +271,7 @@ class HomeActivity : Activity() {
             badges.addView(badge("${info.fps} i/s"))
         } else badges.addView(badge("⚠️ illisible"))
         frame.addView(badges, android.widget.FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(6), px(6)) })
-        frame.addView(text("⋮", 18f, 0xFF15161A.toInt(), true).apply {
+        frame.addView(text("⋮", 18f, 0xFF14213D.toInt(), true).apply {
             gravity = Gravity.CENTER
             background = rounded(0xCCFFFFFF.toInt(), 14f)
             contentDescription = "Options du projet"
@@ -312,13 +313,13 @@ class HomeActivity : Activity() {
     private fun characterCard(info: ProjectInfo): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(PANEL)
+            background = outlined(PANEL)
             setPadding(px(6), px(6), px(6), px(6))
             isClickable = true
             setOnClickListener { open(info.file, character = true) }
             setOnLongClickListener { characterOptions(info); true }
         }
-        val thumb = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; background = rounded(0xFF0E0F13.toInt(), 8f) }
+        val thumb = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; background = rounded(0xFFFFFFFF.toInt(), 8f) }
         card.addView(thumb, LinearLayout.LayoutParams(MATCH, 0, 1f))
         info.thumb?.let { tf -> Thread { BitmapFactory.decodeFile(tf.absolutePath)?.let { b -> runOnUiThread { thumb.setImageBitmap(b) } } }.start() }
         card.addView(text(info.name, 12f, TEXT, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, px(4), 0, 0) })
@@ -526,11 +527,11 @@ class HomeActivity : Activity() {
         private const val REQ_IMPORT = 51
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-        private const val BG = 0xFF1E1F23.toInt()
-        private const val PANEL = 0xFF26272B.toInt()
-        private const val PANEL2 = 0xFF2E3036.toInt()
-        private const val ACCENT = 0xFFF5A623.toInt()
-        private const val TEXT = 0xFFE8E8E8.toInt()
-        private const val TEXT_DIM = 0xFF9AA0AA.toInt()
+        private const val BG = 0xFFF5F8FD.toInt()
+        private const val PANEL = 0xFFFFFFFF.toInt()
+        private const val PANEL2 = 0xFFE6EEFB.toInt()
+        private const val ACCENT = 0xFF1F6FEB.toInt()
+        private const val TEXT = 0xFF14213D.toInt()
+        private const val TEXT_DIM = 0xFF6B7689.toInt()
     }
 }

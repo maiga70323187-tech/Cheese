@@ -55,7 +55,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private var cache: Bitmap? = null
     private var cacheDirty = true
 
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x55FFFFFF; strokeWidth = density }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x3314213D; strokeWidth = density }
     private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = ACCENT; strokeWidth = 1.5f * density }
     private val pivotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF4FC3F7.toInt(); strokeWidth = 2f * density }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x5500BCD4; strokeWidth = density }
@@ -1155,6 +1155,6 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     }
 
     companion object {
-        private const val ACCENT = 0xFFF5A623.toInt()
+        private const val ACCENT = Theme.ACCENT
     }
 }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#FF121318</color>
-    <color name="panel">#FF1B1C21</color>
-    <color name="accent">#FFF5A623</color>
-    <color name="ic_launcher_background">#FF1B1C21</color>
+    <color name="bg">#FFF5F8FD</color>
+    <color name="panel">#FFFFFFFF</color>
+    <color name="accent">#FF1F6FEB</color>
+    <color name="ic_launcher_background">#FFFFFFFF</color>
 </resources>

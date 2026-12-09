@@ -18,16 +18,19 @@ import kotlin.math.roundToInt
 
 /** Couleurs et formes de la direction artistique « PixelPro » (sombre, plat, un seul accent). */
 object Theme {
-    const val BG = 0xFF26272B.toInt()          // fond autour de la feuille
-    const val BAR = 0xFF1E1F23.toInt()         // barres
-    const val CHIP = 0xFF2E3036.toInt()        // boutons neutres
-    const val SHEET = 0xFF232428.toInt()       // panneaux bas
-    const val LINE = 0x22FFFFFF
-    const val ACCENT = 0xFFF5A623.toInt()
-    const val ON_ACCENT = 0xFF17181C.toInt()
-    const val TEXT = 0xFFEDEDED.toInt()
-    const val TEXT_DIM = 0xFF9EA3AC.toInt()
-    const val ICON = 0xFFDADBDF.toInt()
+    const val BG = 0xFFE8EEF7.toInt()          // fond bleuté autour de la feuille blanche
+    const val BAR = 0xFFFFFFFF.toInt()         // barres blanches
+    const val CHIP = 0xFFEEF3FB.toInt()        // boutons neutres
+    const val SHEET = 0xFFFFFFFF.toInt()       // panneaux bas
+    const val LINE = 0x1A14213D
+    const val ACCENT = 0xFF1F6FEB.toInt()      // bleu PixelPro
+    const val ACCENT_SOFT = 0xFFDCE8FD.toInt() // bleu très clair (sélections, surlignages)
+    const val NAVY = 0xFF14213D.toInt()        // bleu nuit (titres)
+    const val ON_ACCENT = 0xFFFFFFFF.toInt()
+    const val TEXT = 0xFF172033.toInt()
+    const val TEXT_DIM = 0xFF6B7689.toInt()
+    const val ICON = 0xFF33405A.toInt()
+    const val RIPPLE = 0x221F6FEB
 
     fun round(color: Int, radiusPx: Float) = GradientDrawable().apply { setColor(color); cornerRadius = radiusPx }
     fun pill(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 999f }
@@ -58,11 +61,11 @@ class Sheet(private val a: Activity, title: String? = null, subtitle: String? = 
 
     init {
         // Poignée
-        root.addView(View(a).apply { background = Theme.pill(0x44FFFFFF) }, LinearLayout.LayoutParams(px(38f), px(4f)).apply {
+        root.addView(View(a).apply { background = Theme.pill(0x3314213D) }, LinearLayout.LayoutParams(px(38f), px(4f)).apply {
             gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = px(8f)
         })
         if (title != null) root.addView(TextView(a).apply {
-            text = title; setTextColor(Theme.TEXT); textSize = 16f; paint.isFakeBoldText = true
+            text = title; setTextColor(Theme.NAVY); textSize = 16f; paint.isFakeBoldText = true
             setPadding(px(20f), px(4f), px(20f), if (subtitle == null) px(8f) else 0)
         })
         if (subtitle != null) root.addView(TextView(a).apply {
@@ -81,7 +84,7 @@ class Sheet(private val a: Activity, title: String? = null, subtitle: String? = 
             setPadding(px(20f), px(11f), px(20f), px(11f))
             isClickable = true
             background = android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, ColorDrawable(Color.WHITE))
+                android.content.res.ColorStateList.valueOf(Theme.RIPPLE), null, ColorDrawable(Color.WHITE))
             contentDescription = label
             setOnClickListener { if (close) dialog.dismiss(); action() }
         }
