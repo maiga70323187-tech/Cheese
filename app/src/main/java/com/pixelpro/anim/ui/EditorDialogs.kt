@@ -516,11 +516,85 @@ class EditorDialogs(private val h: DialogHost) {
             .setNegativeButton("Annuler", null).show()
     }
 
+    /**
+     * Mélange de poses (« master controller ») : on choisit 2 à 4 poses dans l'ordre (ex. face, trois-quarts, profil),
+     * puis un curseur passe de l'une à l'autre. Transformations et os sont interpolés ; le dessin suit la pose la plus proche.
+     */
+    fun showPoseBlend() {
+        val poses = library.list(Library.Kind.POSE)
+        if (poses.size < 2) {
+            AlertDialog.Builder(a).setTitle("Mélanger des poses")
+                .setMessage("Enregistrez d'abord au moins deux poses du personnage (ex. tête de face, puis de profil) : " +
+                    "menu ⋮ › Bibliothèque › « Enregistrer la pose actuelle ».\n\nLe curseur passera ensuite d'une pose à l'autre.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        val order = ArrayList<Int>()
+        val names = poses.map { it.name }.toTypedArray()
+        val checked = BooleanArray(poses.size)
+        AlertDialog.Builder(a).setTitle("Poses à mélanger, dans l'ordre (2 à 4)")
+            .setMultiChoiceItems(names, checked) { _, w, on -> if (on) order.add(w) else order.remove(w) }
+            .setPositiveButton("Suivant") { _, _ ->
+                if (order.size !in 2..4) { h.toast("Choisissez de 2 à 4 poses"); return@setPositiveButton }
+                val data = runCatching { order.map { library.loadPose(poses[it]) } }.getOrElse { h.toast("Pose illisible : ${it.message}"); return@setPositiveButton }
+                poseBlendSlider(order.map { names[it] }, data)
+            }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    private fun poseBlendSlider(names: List<String>, data: List<com.pixelpro.anim.editor.PoseData>) {
+        val (scroll, b) = box()
+        b.addView(note("Image ${e.frame + 1} : une clé est posée sur chaque calque concerné. Le dessin (bouche, tête…) bascule à mi-chemin."))
+        val steps = 100 * (names.size - 1)
+        val tv = TextView(a).apply { setTextColor(TEXT); textSize = 13f; setPadding(0, px(10), 0, px(2)) }
+        fun describe(v: Float): String {
+            val i = kotlin.math.floor(v).toInt().coerceAtMost(names.size - 2)
+            val t = v - i
+            return if (t < 0.01f) names[i] else if (t > 0.99f) names[i + 1] else "${names[i]} → ${names[i + 1]} : ${(t * 100).roundToInt()} %"
+        }
+        e.beginPoseBlend()
+        var applied = 0
+        val sb = SeekBar(a).apply {
+            max = steps
+            progressTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
+                    val v = p / 100f
+                    tv.text = describe(v)
+                    applied = e.blendPoses(data, v)
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
+        tv.text = describe(0f)
+        applied = e.blendPoses(data, 0f)
+        b.addView(tv)
+        b.addView(sb, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val marks = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((k, n) in names.withIndex()) marks.addView(TextView(a).apply {
+            text = n; setTextColor(DIM); textSize = 11f
+            gravity = when (k) { 0 -> Gravity.START; names.size - 1 -> Gravity.END; else -> Gravity.CENTER }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        b.addView(marks)
+        AlertDialog.Builder(a).setTitle("Mélanger des poses").setView(scroll)
+            .setPositiveButton("Poser la clé") { _, _ ->
+                if (applied == 0) h.toast("Aucun calque de ce projet ne porte le nom des calques de ces poses")
+                else h.toast("Pose mélangée sur $applied calque(s), image ${e.frame + 1}")
+                h.refreshUi()
+            }
+            .setNegativeButton("Annuler") { _, _ -> e.undo(); h.refreshUi() }
+            .setCancelable(false)
+            .show()
+    }
+
     fun showLibrary() {
         val items = library.list()
         val labels = items.map { (if (it.kind == Library.Kind.POSE) "🕺 Pose · " else "📦 ${it.category} · ") + it.name }
         AlertDialog.Builder(a).setTitle("Bibliothèque")
-            .setItems((labels + listOf("💾 Enregistrer la pose actuelle…")).toTypedArray()) { _, w ->
+            .setItems((labels + listOf("💾 Enregistrer la pose actuelle…", "🎚 Mélanger des poses (face ↔ profil)…")).toTypedArray()) { _, w ->
+                if (w == items.size + 1) { showPoseBlend(); return@setItems }
                 if (w == items.size) { askName("Nom de la pose", "Pose ${library.list(Library.Kind.POSE).size + 1}") { n -> library.savePose(n.ifBlank { "Pose" }, e.capturePose()); h.toast("Pose enregistrée") }; return@setItems }
                 val it = items[w]
                 runCatching {

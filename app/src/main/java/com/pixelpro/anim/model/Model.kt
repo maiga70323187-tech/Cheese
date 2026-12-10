@@ -26,6 +26,16 @@ import kotlin.math.sqrt
 /** Type d'élément vectoriel. REGION = zone peinte (contours multiples séparés par NaN). */
 enum class ShapeKind { FREEHAND, LINE, RECT, ELLIPSE, POLYLINE, TEXT, REGION }
 
+/** Ce que pilote la pression du stylet (ou la vitesse du doigt). */
+object PressureFx {
+    const val WIDTH = 0
+    const val OPACITY = 1
+    const val BOTH = 2
+    val NAMES = listOf("Épaisseur", "Opacité", "Épaisseur et opacité")
+    /** Opacité minimale d'un trait très léger. */
+    const val MIN_ALPHA = 0.12f
+}
+
 /** Rendu du trait (pinceaux « texturés »). */
 enum class BrushStyle(val label: String) {
     SMOOTH("Pinceau lisse"), PENCIL("Crayon (grain)"), MARKER("Marqueur"), AIRBRUSH("Aérographe (flou)"),
@@ -88,6 +98,8 @@ class Stroke(
     val art: Int = Art.LINE,
     /** Pièce rigide liée à un os (index), ou -1 pour une déformation souple selon la distance. */
     val bone: Int = -1,
+    /** Effet de la pression du stylet : 0 = épaisseur, 1 = opacité, 2 = les deux (voir PressureFx). */
+    val pressureFx: Int = 0,
 ) {
     val pointCount: Int get() = points.size / 2
 
@@ -101,8 +113,8 @@ class Stroke(
         color: Int = this.color, width: Float = this.width, fillColor: Int? = this.fillColor,
         style: BrushStyle = this.style, text: String? = this.text, font: Int = this.font, angle: Float = this.angle,
         reveal: Float = this.reveal, fillType: FillType = this.fillType, fillColor2: Int? = this.fillColor2,
-        textAnim: Int = this.textAnim, art: Int = this.art, bone: Int = this.bone,
-    ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2, textAnim, art, bone)
+        textAnim: Int = this.textAnim, art: Int = this.art, bone: Int = this.bone, pressureFx: Int = this.pressureFx,
+    ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2, textAnim, art, bone, pressureFx)
 
     fun withFill(c: Int?) = copy(fillColor = c)
 

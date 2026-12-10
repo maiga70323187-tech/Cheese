@@ -151,6 +151,7 @@ object ProjectIO {
         if (s.textAnim != 0) o.put("ta", s.textAnim)
         if (s.art != Art.LINE) o.put("art", s.art)
         if (s.bone >= 0) o.put("bn", s.bone)
+        if (s.pressureFx != 0) o.put("pf", s.pressureFx)
         return o
     }
 
@@ -307,6 +308,7 @@ object ProjectIO {
             o.optInt("ta", 0),
             o.optInt("art", if (kind == ShapeKind.REGION) Art.COLOUR else Art.LINE),
             o.optInt("bn", -1),
+            o.optInt("pf", 0),
         )
     }
 

@@ -34,6 +34,7 @@ enum class Tool(val icon: String, val label: String, val hint: String) {
     TRANSFORM("✥", "Transfo.", "Déplace (1 doigt) ou pivote / agrandit (2 doigts) le calque ou la caméra, avec clé automatique"),
     STAMP("⎘", "Tampon", "Touchez pour poser une copie du presse-papiers (copiez d'abord des traits avec Sélection)"),
     BONE("🦴", "Os", "Créer : tracez les os (partir du bout d'un os l'enchaîne). Animer : faites pivoter un os, la clé est posée"),
+    CUTTER("✂", "Couper", "Touchez ou balayez un bout de trait qui dépasse : il est coupé net au croisement"),
 }
 
 /** Bouches standard pour la synchronisation labiale (tableau de bouches classique). */
@@ -104,6 +105,19 @@ class Editor(initial: Project) {
     /** Position de l'axe de symétrie (fraction de la largeur / hauteur de la feuille). */
     var symX = 0.5f
     var symY = 0.5f
+    /** Axe de symétrie déverrouillé : glisser sur la feuille le déplace au lieu de dessiner. */
+    var symAxisEdit = false
+    /** Ce que pilote la pression : épaisseur, opacité ou les deux (voir PressureFx). */
+    var pressureFx = com.pixelpro.anim.model.PressureFx.WIDTH
+    /** Au doigt (sans stylet), la vitesse du geste remplace la pression : rapide = fin et léger. */
+    var speedPressure = false
+
+    /** Place l'axe de symétrie (fractions de la feuille), avec aimantation au centre. */
+    fun setSymmetryAxis(fx: Float, fy: Float) {
+        fun snap(v: Float) = v.coerceIn(0f, 1f).let { if (kotlin.math.abs(it - 0.5f) < 0.015f) 0.5f else it }
+        symX = snap(fx); symY = snap(fy)
+        notifyChanged()
+    }
 
     private val undoStack = ArrayDeque<Project>()
     private val redoStack = ArrayDeque<Project>()
@@ -754,6 +768,28 @@ class Editor(initial: Project) {
     }
 
     /** Tampon : colle le presse-papiers centré sur (x, y) en coordonnées locales. */
+    /**
+     * Outil Couper : retire le morceau du trait touché jusqu'aux croisements voisins.
+     * @param saveUndo poser un point d'annulation avant la coupe (premier contact du geste).
+     */
+    fun cutAt(lx: Float, ly: Float, r: Float, saveUndo: Boolean = true): Boolean {
+        val l = layer ?: return false
+        if (l.type != LayerType.VECTOR || l.locked) return false
+        val d = l.drawingAt(frame) ?: return false
+        val list = d.strokes
+        for (i in list.indices.reversed()) {
+            val res = com.pixelpro.anim.engine.Cutter.cut(list[i], list, lx, ly, r) ?: continue
+            if (saveUndo) checkpoint()
+            val dd = l.drawingAt(frame) ?: return false
+            dd.strokes.removeAt(i)
+            dd.strokes.addAll(i, res)
+            clearSelection()
+            notifyChanged()
+            return true
+        }
+        return false
+    }
+
     fun stamp(x: Float, y: Float): Boolean {
         if (clipboard.isEmpty()) return false
         val b = RectF(clipboard[0].bounds())
@@ -796,16 +832,57 @@ class Editor(initial: Project) {
 
     // ---------- Poses (bibliothèque de poses entre rigs compatibles) ----------
 
-    fun capturePose(): Map<String, Transform> =
-        project.layers.filter { it.type != LayerType.CAMERA }.associate { it.name to it.transformAt(frame) }
+    /** Pose courante : transformations, angles des os et dessin exposé de chaque calque. */
+    fun capturePose(): PoseData {
+        val ls = project.layers.filter { it.type != LayerType.CAMERA }
+        return PoseData(
+            ls.associate { it.name to it.transformAt(frame) },
+            ls.filter { it.bones.isNotEmpty() }.associate { it.name to it.boneAnglesAt(frame) },
+            ls.mapNotNull { l -> l.drawingAt(frame)?.name?.takeIf { it.isNotEmpty() }?.let { l.name to it } }.toMap(),
+        )
+    }
 
-    fun applyPose(pose: Map<String, Transform>): Int {
+    fun applyPose(pose: PoseData): Int {
         checkpoint()
-        var n = 0
-        for (l in project.layers) pose[l.name]?.let { l.transforms[frame] = l.clampRotation(it); n++ }
+        val n = putPose(pose)
         notifyChanged()
         return n
     }
+
+    /** Pose une clé par calque concerné sur l'image courante (sans point d'annulation). */
+    private fun putPose(pose: PoseData): Int {
+        var n = 0
+        for (l in project.layers) {
+            var hit = false
+            pose.transforms[l.name]?.let { l.transforms[frame] = l.clampRotation(it); hit = true }
+            pose.bones[l.name]?.let { a ->
+                if (l.bones.isNotEmpty()) { l.boneKeys[frame] = l.clampAngles(FloatArray(l.bones.size) { a.getOrElse(it) { 0f } }); hit = true }
+            }
+            pose.drawings[l.name]?.let { name ->
+                if (l.type == LayerType.VECTOR && l.drawingAt(frame)?.name != name) {
+                    l.pool().firstOrNull { it.name == name }?.let { l.drawings[frame] = it; hit = true }
+                }
+            }
+            if (hit) n++
+        }
+        return n
+    }
+
+    /**
+     * Mélange de poses (équivalent d'un « master controller ») : `value` va de 0 (première pose) à n - 1
+     * (dernière) ; transformations et os sont interpolés, le dessin suit la pose la plus proche.
+     * Appelé en continu par le curseur : le point d'annulation est posé par l'appelant (beginPoseBlend).
+     */
+    fun blendPoses(poses: List<PoseData>, value: Float): Int {
+        if (poses.isEmpty()) return 0
+        val v = value.coerceIn(0f, (poses.size - 1).toFloat())
+        val i = kotlin.math.floor(v).toInt().coerceAtMost(poses.size - 2).coerceAtLeast(0)
+        val n = if (poses.size == 1) putPose(poses[0]) else putPose(PoseData.lerp(poses[i], poses[i + 1], v - i))
+        notifyChanged()
+        return n
+    }
+
+    fun beginPoseBlend() = checkpoint()
 
     // ---------- Calques ----------
 
@@ -1134,6 +1211,33 @@ class Editor(initial: Project) {
 
     companion object {
         const val MAX_UNDO = 40
+    }
+}
+
+/** Pose enregistrable : transformations, angles des os et nom du dessin exposé, par nom de calque. */
+data class PoseData(
+    val transforms: Map<String, Transform> = emptyMap(),
+    val bones: Map<String, FloatArray> = emptyMap(),
+    val drawings: Map<String, String> = emptyMap(),
+) {
+    companion object {
+        fun lerp(a: PoseData, b: PoseData, t: Float): PoseData {
+            val tr = HashMap<String, Transform>()
+            for (k in a.transforms.keys + b.transforms.keys) {
+                val x = a.transforms[k]; val y = b.transforms[k]
+                tr[k] = if (x != null && y != null) Transform.lerp(x, y, t) else (x ?: y)!!
+            }
+            val bo = HashMap<String, FloatArray>()
+            for (k in a.bones.keys + b.bones.keys) {
+                val x = a.bones[k]; val y = b.bones[k]
+                bo[k] = if (x != null && y != null) FloatArray(maxOf(x.size, y.size)) { j ->
+                    val u = x.getOrElse(j) { 0f }; u + (y.getOrElse(j) { 0f } - u) * t
+                } else (x ?: y)!!
+            }
+            val near = if (t < 0.5f) a else b
+            val far = if (t < 0.5f) b else a
+            return PoseData(tr, bo, far.drawings + near.drawings)
+        }
     }
 }
 

@@ -34,7 +34,7 @@ La transcription automatique comporte des erreurs de mots (« lièvre » pour *l
 
 ## 2. Comparaison avec PixelPro Anim
 
-Légende : ✅ présent · 🆕 ajouté en 2.6 · 🟡 partiel · ❌ manquant · ⛔ hors du champ d'une application mobile
+Légende : ✅ présent · 🆕 ajouté en 2.6 ou 2.7 · 🟡 partiel · ❌ manquant · ⛔ hors du champ d'une application mobile
 
 | Fonction montrée | PixelPro Anim | Commentaire |
 |---|---|---|
@@ -43,11 +43,11 @@ Légende : ✅ présent · 🆕 ajouté en 2.6 · 🟡 partiel · ❌ manquant �
 | Vue nodale | ⛔ | Trop lourd sur téléphone ; les propriétés de calque (parent, masque, effets) en tiennent lieu. |
 | Vecteur pur | ✅ | Tout le dessin est vectoriel. |
 | Bitmap / vecteur texturé | 🟡 | Styles crayon, marqueur, aérographe, calligraphie ; pas de vraie texture de pinceau ni de décalage aléatoire. |
-| Opacité du crayon selon pression / vitesse | 🟡 | La pression agit sur l'épaisseur, pas encore sur l'opacité. |
-| Guides de symétrie | 🆕 | Verticale, horizontale, double, axe au centre de la feuille ; l'axe n'est pas encore déplaçable. |
+| Opacité du crayon selon pression / vitesse | 🆕 2.7 | Pinceau › « Pression » : épaisseur, opacité ou les deux ; « Vitesse du doigt » simule la pression sans stylet. L'inclinaison du stylet n'est pas utilisée. |
+| Guides de symétrie | 🆕 | Verticale, horizontale, double ; en 2.7, axe déplaçable (« Déplacer l'axe »), verrouillable, aimanté au centre. L'axe ne pivote pas. |
 | Marqueurs clé / extrême / intervalle | 🆕 | Appui long sur une image › Marquer ; pastille C / E / I sur la miniature ; pelure et feuilletage filtrables. |
-| Outil de coupe des dépassements | 🟡 | La gomme précise coupe sous le doigt ; pas de coupe automatique aux croisements. |
-| Vue de référence | 🟡 | Pipette et import d'image ; pas de panneau de référence fixe. |
+| Outil de coupe des dépassements | 🆕 2.7 | Outil Couper (Plus d'outils, touche X) : toucher ou balayer un bout qui dépasse le coupe net au croisement le plus proche. |
+| Vue de référence | 🆕 2.7 | Panneau flottant (image modèle ou palette du projet), déplaçable et redimensionnable ; le toucher prend la couleur. |
 | Trait et couleur séparés | ✅ | Couches Trait / Couleur / Dessus / Dessous dans chaque dessin. |
 | Fermeture des zones ouvertes | ✅ | « Fermer les trous » du pot de peinture. |
 | Modes de peinture | 🆕 | Peindre, Zones vides, Repeindre, Dépeindre. Encre seule : via Lasso › Couleur du trait. Trait invisible : ❌. |
@@ -58,7 +58,7 @@ Légende : ✅ présent · 🆕 ajouté en 2.6 · 🟡 partiel · ❌ manquant �
 | Courbes et enveloppes de déformation | ❌ | |
 | Substitution de dessins | ✅ | |
 | Lip-sync automatique | ✅ | Bouches A à X, détection d'après le son. |
-| *Master controllers* (interpolation de poses de tête) | 🟡 | Curseurs de contrôleurs ; pas d'interpolation entre plusieurs poses enregistrées. |
+| *Master controllers* (interpolation de poses de tête) | 🆕 2.7 | « Mélanger des poses » : 2 à 4 poses enregistrées, un curseur interpole transformations et os ; le dessin bascule à mi-chemin. Le curseur n'est pas encore enregistré dans le projet. |
 | Actions animées en bibliothèque | 🟡 | Un élément garde ses calques ; à valider pour un cycle complet. |
 | Multiplan, parallaxe | ✅ | Profondeur des calques + caméra. |
 | Vues de dessus / de côté | ❌ | |
@@ -70,11 +70,13 @@ Légende : ✅ présent · 🆕 ajouté en 2.6 · 🟡 partiel · ❌ manquant �
 | 8K, EXR, export After Effects | ❌ | 8K peu réaliste sur téléphone. |
 | Noms de fichiers automatiques | 🟡 | Nom du projet + date ; pas de modèle personnalisable. |
 
-## 3. Pistes prioritaires suggérées (à valider)
+## 3. Pistes prioritaires
 
-1. **Axe de symétrie déplaçable** (glisser l'axe, le verrouiller).
-2. **Opacité du trait selon la pression** (crayon plus vivant).
-3. **Outil de coupe** des dépassements de traits aux croisements (mise au propre).
-4. **Panneau de référence flottant** (image ou modèle couleur toujours visible).
-5. **Interpolation de poses** pour les têtes (face ↔ trois-quarts ↔ profil) à partir des poses enregistrées.
-6. **Courbes de couleur / étalonnage** sur toute la scène à l'export.
+Réalisées en 2.7 : axe de symétrie déplaçable, opacité selon la pression (et la vitesse du doigt), outil Couper, vue de référence flottante, mélange de poses.
+
+Suivantes (à valider) :
+1. **Curseur de poses enregistré** dans le projet (réutilisable sans repasser par la bibliothèque).
+2. **Trait invisible** pour fermer les zones de couleur sans trait visible.
+3. **Courbes de couleur / étalonnage** sur toute la scène à l'export.
+4. **Effets animables** dans le temps (lueur, flou qui varient).
+5. **Pinceau texturé** avec dispersion aléatoire des empreintes.

@@ -49,6 +49,7 @@ import com.pixelpro.anim.ui.Icons
 import com.pixelpro.anim.ui.Sheet
 import com.pixelpro.anim.ui.Theme
 import com.pixelpro.anim.ui.ProjectDialogs
+import com.pixelpro.anim.ui.ReferenceView
 import com.pixelpro.anim.ui.TimelineView
 import java.io.File
 import java.io.IOException
@@ -66,6 +67,12 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
     private val dialogs by lazy { EditorDialogs(this) }
     private var contextBar: LinearLayout? = null
     private var contextScroll: View? = null
+    /** Vue de référence flottante (modèle couleur toujours visible). */
+    private var referenceView: ReferenceView? = null
+    private var refVisible = false
+    private var refMode = 0
+    private var refImage: Bitmap? = null
+    private val refFile by lazy { java.io.File(java.io.File(filesDir, "reference").apply { mkdirs() }, "modele.png") }
     private var contextKey = ""
     private var fullscreen = false
     private val uiBars = ArrayList<View>()
@@ -127,7 +134,12 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         editor.onionPrev = prefs.getInt("onionPrev", 2)
         editor.onionNext = prefs.getInt("onionNext", 1)
         editor.stylusOnly = prefs.getBoolean("stylusOnly", false)
+        editor.pressureFx = prefs.getInt("pressureFx", 0).coerceIn(0, 2)
+        editor.speedPressure = prefs.getBoolean("speedPressure", false)
         timelineVisible = prefs.getBoolean("timelineVisible2", false)
+        refVisible = prefs.getBoolean("refVisible", false)
+        refMode = prefs.getInt("refMode", 0)
+        if (refImage == null && refFile.exists()) refImage = runCatching { BitmapFactory.decodeFile(refFile.path) }.getOrNull()
     }
 
     private fun savePrefs() {
@@ -140,7 +152,11 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .putInt("onionPrev", editor.onionPrev)
             .putInt("onionNext", editor.onionNext)
             .putBoolean("stylusOnly", editor.stylusOnly)
+            .putInt("pressureFx", editor.pressureFx)
+            .putBoolean("speedPressure", editor.speedPressure)
             .putBoolean("timelineVisible2", timelineVisible)
+            .putBoolean("refVisible", refVisible)
+            .putInt("refMode", refMode)
             .apply()
     }
 
@@ -202,14 +218,14 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
     //  └ bande d'images (miniatures numérotées, « + »)
 
     private val shapeTools = listOf(Tool.LINE, Tool.POLYLINE, Tool.RECT, Tool.ELLIPSE)
-    private val extraTools = listOf(Tool.TRANSFORM, Tool.BONE, Tool.PICKER, Tool.STAMP)
+    private val extraTools = listOf(Tool.CUTTER, Tool.TRANSFORM, Tool.BONE, Tool.PICKER, Tool.STAMP)
     private var lastShape = Tool.RECT
 
     private fun toolIcon(t: Tool) = when (t) {
         Tool.SELECT -> "lasso"; Tool.BRUSH -> "brush"; Tool.ERASER -> "eraser"; Tool.LINE -> "line"
         Tool.POLYLINE -> "polyline"; Tool.RECT -> "rect"; Tool.ELLIPSE -> "ellipse"; Tool.TEXT -> "text"
         Tool.FILL -> "fill"; Tool.PICKER -> "picker"; Tool.TRANSFORM -> "transform"; Tool.STAMP -> "stamp"
-        Tool.BONE -> "bone"
+        Tool.BONE -> "bone"; Tool.CUTTER -> "cut"
     }
 
     private fun buildUi() {
@@ -436,6 +452,24 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         frame.addView(sc, android.widget.FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             setMargins(px(10), 0, px(10), px(10))
         })
+        val ref = ReferenceView(this).apply {
+            image = refImage
+            mode = refMode
+            palette = editor.project.palette.toList()
+            visibility = if (refVisible) View.VISIBLE else View.GONE
+            host = object : ReferenceView.Host {
+                override fun onReferencePick(color: Int) {
+                    if ((editor.color or (0xFF shl 24)) != color) { setColor(color); toast("Couleur prise dans la référence") }
+                }
+                override fun onReferenceChooseImage() = pickReferenceImage()
+                override fun onReferenceClose() = showReference(false)
+                override fun onReferenceChanged() { refMode = mode; savePrefs() }
+            }
+        }
+        referenceView = ref
+        frame.addView(ref, android.widget.FrameLayout.LayoutParams(px(150), px(180), Gravity.TOP or Gravity.END).apply {
+            setMargins(0, px(10), px(10), 0)
+        })
         return frame
     }
 
@@ -502,7 +536,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
     /** Options propres à l'outil actif (sélection, styles, remplissage, pivot…), dans la pastille flottante. */
     private fun refreshContext() {
         val key = "${editor.eraserWhole}|${editor.boneAdjust}|${editor.currentArt}|${editor.layer?.bones?.size}|${editor.pointEdit}|${editor.boneIK}|${editor.motionPath != null}|${editor.selection.size}|${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
-            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}|$fullscreen|${editor.symmetry}|${editor.fillMode}"
+            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}|$fullscreen|${editor.symmetry}|${editor.fillMode}|${editor.symAxisEdit}|${editor.pressureFx}|${editor.speedPressure}"
         if (key == contextKey) return
         contextKey = key
         val bar = contextBar ?: return
@@ -550,7 +584,19 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                 if (editor.clipboard.isNotEmpty()) add("Coller (${editor.clipboard.size})") { if (!editor.paste()) notEditable() }
             }
             Tool.BRUSH, Tool.LINE, Tool.RECT, Tool.ELLIPSE, Tool.POLYLINE -> {
-                if (editor.tool == Tool.BRUSH) add(editor.brushStyle.label, "Style du trait et pinceaux enregistrés", "brush") { dialogs.showBrushStyle() }
+                if (editor.tool == Tool.BRUSH) {
+                    add(editor.brushStyle.label, "Style du trait et pinceaux enregistrés", "brush") { dialogs.showBrushStyle() }
+                    add("Pression : ${com.pixelpro.anim.model.PressureFx.NAMES[editor.pressureFx]}", "Ce que la pression du stylet fait varier", "pressure") {
+                        editor.pressureFx = (editor.pressureFx + 1) % 3
+                        savePrefs(); editor.notifyChanged()
+                        toast("La pression fait varier : ${com.pixelpro.anim.model.PressureFx.NAMES[editor.pressureFx].lowercase()}")
+                    }
+                    add("Vitesse du doigt", "Sans stylet : un geste rapide donne un trait plus fin et plus léger", selected = editor.speedPressure) {
+                        editor.speedPressure = !editor.speedPressure
+                        savePrefs(); editor.notifyChanged()
+                        toast(if (editor.speedPressure) "Au doigt, la vitesse remplace la pression : allez vite pour affiner le trait" else "Vitesse du doigt désactivée")
+                    }
+                }
                 add("Couche : ${com.pixelpro.anim.model.Art.NAMES[editor.currentArt]}", "Trait / Couleur (sous les traits) / Dessus / Dessous", "layers") {
                     editor.currentArt = (editor.currentArt + 1) % 4
                     editor.notifyChanged()
@@ -558,8 +604,17 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                 }
                 add("Symétrie : ${com.pixelpro.anim.editor.SYMMETRY_NAMES[editor.symmetry]}", "Dessin en miroir : non → verticale → horizontale → double", "flip", editor.symmetry != 0) {
                     editor.symmetry = (editor.symmetry + 1) % 4
+                    if (editor.symmetry == 0) editor.symAxisEdit = false
                     editor.notifyChanged()
-                    toast(if (editor.symmetry == 0) "Symétrie désactivée" else "Symétrie ${com.pixelpro.anim.editor.SYMMETRY_NAMES[editor.symmetry]} : l'axe est au centre de la feuille")
+                    toast(if (editor.symmetry == 0) "Symétrie désactivée" else "Symétrie ${com.pixelpro.anim.editor.SYMMETRY_NAMES[editor.symmetry]} : « Déplacer l'axe » pour le placer ailleurs")
+                }
+                if (editor.symmetry != 0) {
+                    add(if (editor.symAxisEdit) "Verrouiller l'axe" else "Déplacer l'axe", "Glissez sur la feuille pour placer l'axe, puis verrouillez-le", "axis", editor.symAxisEdit) {
+                        editor.symAxisEdit = !editor.symAxisEdit
+                        editor.notifyChanged()
+                        toast(if (editor.symAxisEdit) "Glissez sur la feuille pour placer l'axe (aimanté au centre)" else "Axe verrouillé : vous pouvez dessiner")
+                    }
+                    add("Centrer l'axe") { editor.setSymmetryAxis(0.5f, 0.5f) }
                 }
                 if (editor.tool == Tool.POLYLINE) {
                     add("Terminer", icon = "check") { if (canvasView?.finishPolyline() != true) toast("Posez au moins deux points") }
@@ -628,8 +683,32 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                 add("Caméra", icon = "camera") { cameraAction() }
             }
             Tool.PICKER -> add("Touchez un trait pour prélever sa couleur", icon = "picker") {}
+            Tool.CUTTER -> add("Touchez ou balayez un bout qui dépasse : coupé au croisement", icon = "cut") {}
         }
         contextScroll?.visibility = if (bar.childCount > 0 && !fullscreen) View.VISIBLE else View.GONE
+    }
+
+    private fun showReference(on: Boolean) {
+        refVisible = on
+        referenceView?.let {
+            it.palette = editor.project.palette.toList()
+            it.visibility = if (on) View.VISIBLE else View.GONE
+        }
+        savePrefs()
+        if (on && refImage == null && refMode == 0) toast("Vue de référence : touchez l'icône image pour choisir un modèle, puis touchez-le pour prendre ses couleurs")
+    }
+
+    private fun pickReferenceImage() {
+        val i = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent.createChooser(i, "Choisir un modèle de référence"), REQ_REFERENCE)
+        } catch (e: ActivityNotFoundException) {
+            toast("Aucune application de galerie disponible")
+        }
     }
 
     private fun cameraAction() {
@@ -642,6 +721,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
     private fun showExtraTools() {
         val s = Sheet(this, "Plus d'outils")
         for (t in extraTools) s.item(toolIcon(t), t.label, t.hint) { selectTool(t) }
+        s.item("reference", if (refVisible) "Masquer la vue de référence" else "Vue de référence", "Modèle toujours visible ; touchez-le pour prendre une couleur") { showReference(!refVisible) }
         s.show()
     }
 
@@ -907,6 +987,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .item("user", "Insérer un personnage…", "Depuis « Mes personnages »") { showInsertCharacter() }
             .item("swap", "Mettre à jour les personnages du projet") { updateCharacters() }
             .item("book", "Bibliothèque : éléments et poses…") { dialogs.showLibrary() }
+            .item("blend", "Mélanger des poses…", "Tête de face ↔ trois-quarts ↔ profil, avec un curseur") { dialogs.showPoseBlend() }
             .section("Importer")
             .item("image", "Ajouter une image", "Référence, décor, rotoscopie") { pickImage() }
             .item("sound", "Son : voix, musique, bruitages…") { dialogs.showAudio { pickAudio() } }
@@ -917,6 +998,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .item("timer", "Séquence…", "Répéter, inverser, vitesse, intervalles") { dialogs.showSequenceOps() }
             .section("Affichage")
             .item("grid", "Grille, perspective, miroir, table lumineuse…") { dialogs.showViewOptions { canvasView?.resetView() } }
+            .toggle("reference", "Vue de référence", refVisible) { showReference(it) }
             .item("palette", "Palette partagée entre projets…") { dialogs.showSharedPalette() }
             .section("Projet")
             .item("save", "Enregistrer") { saveCurrent(silent = false) }
@@ -1272,6 +1354,21 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
+        if (requestCode == REQ_REFERENCE && resultCode == RESULT_OK && uri != null) {
+            Thread {
+                val bmp = runCatching { decodeSampled(uri, 1024) }.getOrNull()
+                if (bmp != null) runCatching { refFile.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                runOnUiThread {
+                    if (bmp == null) { toast("Image illisible"); return@runOnUiThread }
+                    refImage = bmp
+                    refMode = 0
+                    referenceView?.let { it.image = bmp; it.mode = 0 }
+                    showReference(true)
+                    toast("Modèle en place : touchez-le pour prendre une couleur")
+                }
+            }.start()
+            return
+        }
         if (requestCode == REQ_AUDIO && resultCode == RESULT_OK && uri != null) {
             dialogs.importAudio(uri, displayName(uri))
             return
@@ -1650,7 +1747,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             Ctrl+C / X / V copier, couper, coller · Ctrl+A tout sélectionner · Suppr effacer la sélection
             Espace lecture/pause · ← → image précédente/suivante · ↑ ↓ calque au-dessus/au-dessous
             V sélection · B pinceau · E gomme · L ligne · P polyligne · R rectangle · O ellipse
-            T texte · G remplir · I pipette · Q transformer · J os · S tampon
+            T texte · G remplir · I pipette · Q transformer · J os · S tampon · X couper
             K clé · N nouveau dessin vide · D dupliquer le dessin · F feuilleter · Échap désélectionner
             """.trimIndent()
         )
@@ -1665,7 +1762,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             android.view.KeyEvent.KEYCODE_O to Tool.ELLIPSE, android.view.KeyEvent.KEYCODE_T to Tool.TEXT,
             android.view.KeyEvent.KEYCODE_G to Tool.FILL, android.view.KeyEvent.KEYCODE_I to Tool.PICKER,
             android.view.KeyEvent.KEYCODE_Q to Tool.TRANSFORM, android.view.KeyEvent.KEYCODE_J to Tool.BONE,
-            android.view.KeyEvent.KEYCODE_S to Tool.STAMP,
+            android.view.KeyEvent.KEYCODE_S to Tool.STAMP, android.view.KeyEvent.KEYCODE_X to Tool.CUTTER,
         )
         val handled = when {
             ctrl && keyCode == android.view.KeyEvent.KEYCODE_Z && event.isShiftPressed -> { editor.redo(); true }
@@ -1715,6 +1812,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         const val EXTRA_START_IMAGE = "start_image"
         private const val REQ_IMAGE = 41
         private const val REQ_AUDIO = 42
+        private const val REQ_REFERENCE = 43
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val BG = Theme.BG

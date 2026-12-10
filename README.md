@@ -10,9 +10,24 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-2.6.0.apk`](dist/PixelProAnim-2.6.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-2.7.0.apk`](dist/PixelProAnim-2.7.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
+
+## Nouveautés v2.7.0
+
+| Fonction | Où la trouver |
+|---|---|
+| **Axe de symétrie déplaçable** | Pinceau ou forme › « Symétrie » › « Déplacer l'axe », glisser sur la feuille, puis « Verrouiller l'axe » (aimanté au centre ; « Centrer l'axe ») |
+| **Opacité selon la pression** | Pinceau › « Pression : Épaisseur / Opacité / Épaisseur et opacité » |
+| **Vitesse du doigt** | Pinceau › « Vitesse du doigt » : sans stylet, un geste rapide donne un trait plus fin ou plus léger |
+| **Outil Couper** | Plus d'outils › Couper (touche X) : toucher ou balayer un bout de trait qui dépasse ; il est coupé net au croisement |
+| **Vue de référence** | Plus d'outils (ou menu ⋮ › Affichage) : image modèle ou palette toujours visible ; la toucher prend la couleur ; barre de titre = déplacer, coin = agrandir |
+| **Mélanger des poses** | Menu ⋮ › « Mélanger des poses » : 2 à 4 poses (ex. tête de face, trois-quarts, profil), un curseur passe de l'une à l'autre et pose la clé |
+
+Les poses enregistrées gardent désormais aussi les angles des os et le dessin exposé (bouche, tête…).
+
+<img src="docs/captures/ui_harmony_tools.png" width="220">
 
 ## Nouveautés v2.6.0 (d'après la présentation de Harmony 24)
 
@@ -37,7 +52,7 @@ Direction artistique « carnet à feuilleter », pensée pour le téléphone et 
 - le mode **pro** (feuille d'exposition des calques, clés, sons) reste à un geste : bouton Calques ;
 - **accueil** : cartes de projets avec badges durée / cadence, barre du bas avec grand bouton « + ».
 
-## Fonctions (v2.6.0)
+## Fonctions (v2.7.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :

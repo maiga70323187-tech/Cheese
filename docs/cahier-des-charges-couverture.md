@@ -1,4 +1,4 @@
-# Couverture du cahier des charges (version 2.6.0)
+# Couverture du cahier des charges (version 2.7.0)
 
 **Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
 **Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
@@ -249,7 +249,11 @@ Fonctions repérées dans la vidéo de présentation de Harmony 24 (analyse comp
 
 | Fonction | État | Réalisation |
 |---|---|---|
-| Guides de symétrie | ✅ partiel | Verticale, horizontale, double ; axe au centre de la feuille (pas encore déplaçable ni verrouillable) ; pinceau et formes |
+| Guides de symétrie | ✅ | Verticale, horizontale, double ; axe déplaçable, verrouillable, aimanté au centre (v2.7) ; pinceau et formes |
 | Marqueurs de dessins | ✅ | Clé / Extrême / Intervalle, pastille sur la miniature, conservés à l'enregistrement et à l'annulation |
 | Pelure et feuilletage filtrés | ✅ | Tous les dessins, seulement les clés, ou clés et extrêmes |
 | Modes du pot de peinture | ✅ partiel | Peindre, Zones vides, Repeindre, Dépeindre ; « Trait invisible » non réalisé |
+| Opacité selon la pression | ✅ | Épaisseur, opacité ou les deux ; vitesse du doigt sans stylet (v2.7) |
+| Outil Couper (mise au propre) | ✅ | Coupe au croisement le plus proche, formes fermées comprises, remplissage conservé (v2.7) |
+| Vue de référence | ✅ | Image modèle ou palette, flottante, pipette au toucher (v2.7) |
+| Interpolation de poses (*master controller*) | ✅ partiel | 2 à 4 poses, transformations et os interpolés, dessin à mi-chemin ; curseur non enregistré dans le projet (v2.7) |

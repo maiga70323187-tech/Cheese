@@ -26,6 +26,7 @@ import com.pixelpro.anim.model.Layer
 import com.pixelpro.anim.model.Marks
 import com.pixelpro.anim.model.LayerEffects
 import com.pixelpro.anim.model.LayerType
+import com.pixelpro.anim.model.PressureFx
 import com.pixelpro.anim.model.Project
 import com.pixelpro.anim.model.ShapeKind
 import com.pixelpro.anim.model.Stroke
@@ -58,6 +59,7 @@ class Renderer {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val srcMode = PorterDuffXfermode(PorterDuff.Mode.SRC)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val layerPaint = Paint()
@@ -346,15 +348,22 @@ class Renderer {
             line.alpha = 255
             if (variable) {
                 val pts = s.points
+                val fxWidth = s.pressureFx != PressureFx.OPACITY
+                val fxAlpha = s.pressureFx != PressureFx.WIDTH && pr != null && pr.size >= n
+                // Opacité variable : chaque segment remplace (SRC) au lieu de s'accumuler aux recouvrements
+                if (fxAlpha) line.xfermode = srcMode
                 for (i in 1 until n) {
                     val p0 = if (pr != null && pr.size >= n) (pr[i - 1] + pr[i]) * 0.5f else 1f
                     val nib = if (calli) {
                         val a = kotlin.math.atan2(pts[2 * i + 1] - pts[2 * i - 1], pts[2 * i] - pts[2 * i - 2]) - (Math.PI / 4).toFloat()
                         0.15f + 0.85f * kotlin.math.abs(kotlin.math.sin(a))
                     } else 1f
-                    line.strokeWidth = max(0.5f, width * p0 * nib)
+                    line.strokeWidth = max(0.5f, width * (if (fxWidth) p0 else 1f) * nib)
+                    if (fxAlpha) line.alpha = (255 * (PressureFx.MIN_ALPHA + (1f - PressureFx.MIN_ALPHA) * p0.coerceIn(0f, 1f))).toInt()
                     c.drawLine(pts[2 * i - 2], pts[2 * i - 1], pts[2 * i], pts[2 * i + 1], line)
                 }
+                line.xfermode = null
+                line.alpha = 255
             } else {
                 line.strokeWidth = width
                 c.drawPath(s.path(), line)

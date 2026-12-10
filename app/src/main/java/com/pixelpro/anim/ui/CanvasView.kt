@@ -93,6 +93,11 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private var cursorX = -1f
     private var cursorY = -1f
     private var baseT: Transform? = null
+    private var axisDrag = false
+    private var cutOnce = false
+    private var speedP = 1f
+    private var rawX = 0f
+    private var rawY = 0f
 
     // Polyligne en cours (coordonnées locales)
     private val poly = FloatList()
@@ -196,6 +201,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         if (editor.tool == Tool.ERASER && cursorX >= 0f) {
             c.drawCircle(cursorX, cursorY, eraserRadiusLocal() * viewM.mapRadius(1f), cursorPaint)
         }
+        if (editor.tool == Tool.CUTTER && cursorX >= 0f) c.drawCircle(cursorX, cursorY, 10f * density, cursorPaint)
         if (editor.tool == Tool.TRANSFORM && layer != null) { drawMotionPath(c, layer); drawPivot(c, layer) }
         if (editor.tool == Tool.BONE && layer != null) drawBones(c, layer)
         if (editor.tool == Tool.SELECT) drawSelection(c)
@@ -687,10 +693,15 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     private fun eraserRadiusLocal() = max(editor.brushSize, 6f)
 
-    private fun toolDown(x: Float, y: Float, pr: Float) {
+    private fun toolDown(x: Float, y: Float, pr0: Float) {
         val l = editor.layer
         if (l == null) { mode = Mode.IGNORE; return }
         downX = x; downY = y
+        axisDrag = editor.symmetry != 0 && editor.symAxisEdit && editor.tool in symTools
+        if (axisDrag) { dragAxis(x, y); return }
+        rawX = x; rawY = y
+        speedP = 0.85f
+        val pr = if (pr0 == 1f && editor.speedPressure && editor.tool == Tool.BRUSH) speedP else pr0
         when (val t = editor.tool) {
             Tool.TRANSFORM -> {
                 if (l.locked) { host?.toast("Calque verrouillé 🔒"); mode = Mode.IGNORE; return }
@@ -729,14 +740,26 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
                         eraseAt(lp[0], lp[1])
                     }
                     Tool.POLYLINE -> updatePolyLive(lp[0], lp[1])
+                    Tool.CUTTER -> { cutOnce = false; cursorX = x; cursorY = y; cutAtView(x, y) }
                     else -> {}
                 }
             }
         }
     }
 
-    private fun toolMove(x: Float, y: Float, pr: Float) {
+    private fun toolMove(x: Float, y: Float, pr0: Float) {
+        if (axisDrag) { dragAxis(x, y); return }
+        var pr = pr0
+        if (pr0 == 1f && editor.speedPressure && editor.tool == Tool.BRUSH) {
+            // Doigt : la vitesse remplace la pression (rapide = fin et léger)
+            val d = hypot(x - rawX, y - rawY)
+            val target = (1f - d / (30f * density)).coerceIn(0.15f, 1f)
+            speedP += (target - speedP) * 0.35f
+            pr = speedP
+        }
+        rawX = x; rawY = y
         when (editor.tool) {
+            Tool.CUTTER -> { cursorX = x; cursorY = y; cutAtView(x, y) }
             Tool.BRUSH -> {
                 val lp = local(x, y)
                 val k = 1f - editor.smoothing * 0.85f
@@ -788,10 +811,12 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     private fun updateLive() {
         if (pts.size < 2) return
-        live = Stroke(ShapeKind.FREEHAND, pts.toArray(), if (hasPressure) prs.toArray() else null, strokeColor(), editor.brushSize, style = editor.brushStyle)
+        live = Stroke(ShapeKind.FREEHAND, pts.toArray(), if (hasPressure) prs.toArray() else null, strokeColor(), editor.brushSize, style = editor.brushStyle,
+            pressureFx = editor.pressureFx)
     }
 
     private fun toolUp(x: Float, y: Float) {
+        if (axisDrag) { axisDrag = false; invalidate(); return }
         when (editor.tool) {
             Tool.BRUSH -> {
                 val lp = local(x, y)
@@ -816,12 +841,14 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             Tool.BONE -> boneUp()
             Tool.TRANSFORM -> baseT = null
             Tool.ERASER -> { cursorX = -1f; finishErase() }
+            Tool.CUTTER -> cursorX = -1f
         }
         if (editor.tool != Tool.POLYLINE) live = null
         invalidate()
     }
 
     private fun toolCancel() {
+        axisDrag = false
         if (editor.tool != Tool.POLYLINE) live = null
         cursorX = -1f
         selOp = SelOp.NONE
@@ -837,7 +864,26 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         editor.notifyChanged()
     }
 
+    // ---- Outil Couper
+
+    private fun cutAtView(x: Float, y: Float) {
+        val lp = local(x, y)
+        val r = toLocal.mapRadius(10f * density)
+        if (editor.cutAt(lp[0], lp[1], r, saveUndo = !cutOnce)) cutOnce = true
+    }
+
     // ---- Symétrie de dessin
+
+    /** Glisser l'axe de symétrie (mode « Déplacer l'axe ») : seule la composante utile change. */
+    private fun dragAxis(x: Float, y: Float) {
+        val inv = Matrix()
+        if (!viewM.invert(inv)) return
+        val q = floatArrayOf(x, y); inv.mapPoints(q)
+        val p = editor.project
+        val fx = if (editor.symmetry == 2) editor.symX else q[0] / p.width
+        val fy = if (editor.symmetry == 1) editor.symY else q[1] / p.height
+        editor.setSymmetryAxis(fx, fy)
+    }
 
     private val symTools = setOf(Tool.BRUSH, Tool.LINE, Tool.POLYLINE, Tool.RECT, Tool.ELLIPSE)
 
@@ -865,6 +911,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         return out
     }
 
+    private val symHandle = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val symPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = 0xCC1F6FEB.toInt()
         pathEffect = android.graphics.DashPathEffect(floatArrayOf(10f, 7f), 0f)
@@ -880,6 +927,15 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         symPaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(10f * density * k, 7f * density * k), 0f)
         if (editor.symmetry == 1 || editor.symmetry == 3) c.drawLine(w * editor.symX, 0f, w * editor.symX, h, symPaint)
         if (editor.symmetry == 2 || editor.symmetry == 3) c.drawLine(0f, h * editor.symY, w, h * editor.symY, symPaint)
+        if (editor.symAxisEdit) {
+            // Poignée : l'axe est déverrouillé
+            val cx = if (editor.symmetry == 2) w / 2f else w * editor.symX
+            val cy = if (editor.symmetry == 1) h / 2f else h * editor.symY
+            symHandle.color = 0xFF1F6FEB.toInt()
+            c.drawCircle(cx, cy, 11f * density * k, symHandle)
+            symHandle.color = 0xFFFFFFFF.toInt()
+            c.drawCircle(cx, cy, 5f * density * k, symHandle)
+        }
         c.restore()
     }
 

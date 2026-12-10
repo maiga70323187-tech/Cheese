@@ -39,6 +39,44 @@ class UiScreenshotTest {
 
     @Test
     @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
+    fun harmonyToolsWorkflow() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        ShadowDialog.getLatestDialog()?.dismiss()
+        idle()
+        val root = a.window.decorView
+        val cv = find(root, CanvasView::class.java)!!
+        val w = cv.width.toFloat()
+        val h = cv.height.toFloat()
+        val e = a.editor
+        // Premier affichage (sur téléphone, la feuille est toujours affichée avant le premier toucher)
+        cv.draw(Canvas(Bitmap.createBitmap(cv.width, cv.height, Bitmap.Config.ARGB_8888)))
+        // Symétrie verticale, axe déplacé : un visage en miroir
+        e.symmetry = 1
+        e.symAxisEdit = true
+        drag(cv, w * 0.5f, h * 0.5f, w * 0.45f, h * 0.5f)
+        e.symAxisEdit = false
+        e.brushSize = 10f
+        circle(cv, w * 0.33f, h * 0.45f, w * 0.05f)
+        drag(cv, w * 0.30f, h * 0.56f, w * 0.40f, h * 0.58f)
+        // Opacité à la pression (vitesse du doigt) : trait qui s'éclaircit en allant vite
+        e.symmetry = 0
+        e.pressureFx = com.pixelpro.anim.model.PressureFx.OPACITY
+        e.speedPressure = true
+        e.color = 0xFF1F6FEB.toInt()
+        drag(cv, w * 0.12f, h * 0.62f, w * 0.88f, h * 0.62f)
+        e.symmetry = 1
+        e.symAxisEdit = true
+        e.notifyChanged()
+        // Vue de référence (palette du projet)
+        val show = MainActivity::class.java.getDeclaredMethod("showReference", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        show.invoke(a, true)
+        find(root, com.pixelpro.anim.ui.ReferenceView::class.java)!!.mode = 1
+        idle()
+        snapshot(a, "ui_harmony_tools.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
     fun advancedWorkflow() {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         ShadowDialog.getLatestDialog()?.dismiss()
