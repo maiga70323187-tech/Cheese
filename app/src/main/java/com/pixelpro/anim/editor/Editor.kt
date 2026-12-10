@@ -14,6 +14,7 @@ import com.pixelpro.anim.model.ParticlePreset
 import com.pixelpro.anim.model.ParticleSettings
 import com.pixelpro.anim.model.Project
 import com.pixelpro.anim.model.Stroke
+import com.pixelpro.anim.model.PoseData
 import com.pixelpro.anim.model.Transform
 import java.util.TreeMap
 import kotlin.math.floor
@@ -111,6 +112,11 @@ class Editor(initial: Project) {
     var pressureFx = com.pixelpro.anim.model.PressureFx.WIDTH
     /** Au doigt (sans stylet), la vitesse du geste remplace la pression : rapide = fin et léger. */
     var speedPressure = false
+    /** Nouveaux traits invisibles (ferment les zones de couleur sans apparaître au film). */
+    var invisibleLine = false
+    /** Pinceau texturé : dispersion (en largeurs de trait) et empreintes par pas. */
+    var brushScatter = 0.6f
+    var brushStamps = 3
 
     /** Place l'axe de symétrie (fractions de la feuille), avec aimantation au centre. */
     fun setSymmetryAxis(fx: Float, fy: Float) {
@@ -884,6 +890,57 @@ class Editor(initial: Project) {
 
     fun beginPoseBlend() = checkpoint()
 
+    // ---------- Curseurs de poses enregistrés dans le projet ----------
+
+    fun addPoseSlider(name: String, names: List<String>, poses: List<PoseData>, value: Float = 0f): Int {
+        checkpoint()
+        project.poseSliders.add(com.pixelpro.anim.model.PoseSlider(name, names, poses, value))
+        notifyChanged()
+        return project.poseSliders.size - 1
+    }
+
+    fun removePoseSlider(i: Int): Boolean {
+        if (i !in project.poseSliders.indices) return false
+        checkpoint()
+        project.poseSliders.removeAt(i)
+        notifyChanged()
+        return true
+    }
+
+    /** Mémorise la position du curseur (sans point d'annulation : déjà posé à l'ouverture). */
+    fun rememberSliderValue(i: Int, value: Float) {
+        project.poseSliders.getOrNull(i)?.let { project.poseSliders[i] = it.copy(value = value) }
+    }
+
+    // ---------- Effets animés ----------
+
+    /** Pose une clé d'effets sur l'image courante (la première clé reprend les effets fixes). */
+    fun setEffectKey(): Boolean {
+        val l = layer ?: return false
+        if (l.type == LayerType.CAMERA) return false
+        checkpoint()
+        l.effectKeys[frame] = l.effectsAt(frame)
+        notifyChanged()
+        return true
+    }
+
+    fun deleteEffectKey(): Boolean {
+        val l = layer ?: return false
+        if (!l.effectKeys.containsKey(frame)) return false
+        checkpoint()
+        val last = l.effectKeys.remove(frame)
+        if (l.effectKeys.isEmpty() && last != null) l.effects = last
+        notifyChanged()
+        return true
+    }
+
+    /** Modifie les effets du calque : la clé de l'image courante s'il y a des clés, sinon les effets fixes. */
+    fun editEffects(l: Layer, block: (com.pixelpro.anim.model.LayerEffects) -> com.pixelpro.anim.model.LayerEffects) {
+        if (l.effectKeys.isEmpty()) l.effects = block(l.effects)
+        else l.effectKeys[frame] = block(l.effectsAt(frame))
+        notifyChanged()
+    }
+
     // ---------- Calques ----------
 
     fun addLayer() {
@@ -1211,33 +1268,6 @@ class Editor(initial: Project) {
 
     companion object {
         const val MAX_UNDO = 40
-    }
-}
-
-/** Pose enregistrable : transformations, angles des os et nom du dessin exposé, par nom de calque. */
-data class PoseData(
-    val transforms: Map<String, Transform> = emptyMap(),
-    val bones: Map<String, FloatArray> = emptyMap(),
-    val drawings: Map<String, String> = emptyMap(),
-) {
-    companion object {
-        fun lerp(a: PoseData, b: PoseData, t: Float): PoseData {
-            val tr = HashMap<String, Transform>()
-            for (k in a.transforms.keys + b.transforms.keys) {
-                val x = a.transforms[k]; val y = b.transforms[k]
-                tr[k] = if (x != null && y != null) Transform.lerp(x, y, t) else (x ?: y)!!
-            }
-            val bo = HashMap<String, FloatArray>()
-            for (k in a.bones.keys + b.bones.keys) {
-                val x = a.bones[k]; val y = b.bones[k]
-                bo[k] = if (x != null && y != null) FloatArray(maxOf(x.size, y.size)) { j ->
-                    val u = x.getOrElse(j) { 0f }; u + (y.getOrElse(j) { 0f } - u) * t
-                } else (x ?: y)!!
-            }
-            val near = if (t < 0.5f) a else b
-            val far = if (t < 0.5f) b else a
-            return PoseData(tr, bo, far.drawings + near.drawings)
-        }
     }
 }
 

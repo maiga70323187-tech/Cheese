@@ -135,6 +135,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private var startMidY = 0f
 
     init {
+        renderer.showInvisible = true
         editor.addListener {
             cacheDirty = true
             if (editor.mirrorView != mirrored) applyMirror()
@@ -192,7 +193,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             c.concat(viewM)
             c.clipRect(0f, 0f, p.width.toFloat(), p.height.toFloat())
             layer?.let { p.layerMatrix(it, editor.frame, tmpM); c.concat(tmpM) }
-            for (st in withSymmetry(s)) renderer.drawStroke(c, st, null, 1f)
+            for (st in withSymmetry(s)) renderer.drawStroke(c, decorate(st), null, 1f)
             c.restore()
         }
         if (editor.symmetry != 0) drawSymmetryGuides(c)
@@ -857,10 +858,15 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         invalidate()
     }
 
+    /** Options du pinceau portées par le trait : invisible, empreintes du pinceau texturé. */
+    private fun decorate(s: Stroke): Stroke =
+        if (s.kind == ShapeKind.TEXT) s
+        else s.copy(invisible = editor.invisibleLine, scatter = editor.brushScatter, stamps = editor.brushStamps)
+
     private fun commit(s: Stroke) {
         editor.checkpoint()
         val d = editor.drawingForEdit() ?: return
-        for (st in withSymmetry(s)) d.strokes.add(st.copy(art = editor.currentArt))
+        for (st in withSymmetry(s)) d.strokes.add(decorate(st).copy(art = editor.currentArt))
         editor.notifyChanged()
     }
 

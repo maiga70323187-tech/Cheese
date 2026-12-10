@@ -1,7 +1,7 @@
 package com.pixelpro.anim.data
 
 import android.content.Context
-import com.pixelpro.anim.editor.PoseData
+import com.pixelpro.anim.model.PoseData
 import com.pixelpro.anim.model.Interp
 import com.pixelpro.anim.model.Layer
 import com.pixelpro.anim.model.ProjectIO
@@ -60,39 +60,11 @@ class Library(context: Context) {
 
     fun savePose(name: String, pose: PoseData): File {
         val f = newFile("pose", name)
-        val p = JSONObject()
-        for ((k, t) in pose.transforms) {
-            p.put(k, JSONArray().put(t.tx.toDouble()).put(t.ty.toDouble()).put(t.rotation.toDouble())
-                .put(t.sx.toDouble()).put(t.sy.toDouble()).put(t.alpha.toDouble()))
-        }
-        val o = JSONObject().put("kind", Kind.POSE.name).put("name", name).put("category", "Pose").put("pose", p)
-        if (pose.bones.isNotEmpty()) o.put("bones", JSONObject().apply {
-            for ((k, a) in pose.bones) put(k, JSONArray().apply { a.forEach { put(it.toDouble()) } })
-        })
-        if (pose.drawings.isNotEmpty()) o.put("drawings", JSONObject(pose.drawings as Map<*, *>))
-        f.writeText(o.toString())
+        f.writeText(ProjectIO.poseToJson(pose).put("kind", Kind.POSE.name).put("name", name).put("category", "Pose").toString())
         return f
     }
 
-    fun loadPose(item: Item): PoseData {
-        val o = JSONObject(item.file.readText())
-        val p = o.getJSONObject("pose")
-        val out = HashMap<String, Transform>()
-        for (k in p.keys()) {
-            val a = p.getJSONArray(k)
-            out[k] = Transform(
-                a.getDouble(0).toFloat(), a.getDouble(1).toFloat(), a.getDouble(2).toFloat(),
-                a.getDouble(3).toFloat(), a.getDouble(4).toFloat(), a.optDouble(5, 1.0).toFloat(), 0f, Interp.LINEAR,
-            )
-        }
-        val bones = HashMap<String, FloatArray>()
-        o.optJSONObject("bones")?.let { b ->
-            for (k in b.keys()) { val a = b.getJSONArray(k); bones[k] = FloatArray(a.length()) { a.getDouble(it).toFloat() } }
-        }
-        val drawings = HashMap<String, String>()
-        o.optJSONObject("drawings")?.let { d -> for (k in d.keys()) drawings[k] = d.getString(k) }
-        return PoseData(out, bones, drawings)
-    }
+    fun loadPose(item: Item): PoseData = ProjectIO.poseFromJson(JSONObject(item.file.readText()))
 
     fun delete(item: Item) { item.file.delete() }
 }

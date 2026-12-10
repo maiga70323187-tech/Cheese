@@ -9,7 +9,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import com.pixelpro.anim.data.Library
-import com.pixelpro.anim.editor.PoseData
+import com.pixelpro.anim.model.PoseData
 import com.pixelpro.anim.editor.Tool
 import com.pixelpro.anim.engine.Renderer
 import com.pixelpro.anim.model.Bone

@@ -115,7 +115,7 @@ object SvgExporter {
     }
 
     private fun element(s: Stroke, defs: StringBuilder, id: () -> String): String {
-        val strokeAttr = if (s.hasLine) """ stroke="${hex(s.color)}" stroke-opacity="${op(s.color)}" stroke-width="${n(s.width)}" stroke-linecap="round" stroke-linejoin="round"""" else ""
+        val strokeAttr = if (s.hasLine && !s.invisible) """ stroke="${hex(s.color)}" stroke-opacity="${op(s.color)}" stroke-width="${n(s.width)}" stroke-linecap="round" stroke-linejoin="round"""" else ""
         val fill = fillAttr(s, defs, id)
         val fillOp = s.fillColor?.let { """ fill-opacity="${op(it)}"""" } ?: ""
         return when (s.kind) {

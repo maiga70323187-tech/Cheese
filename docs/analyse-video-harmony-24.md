@@ -34,7 +34,7 @@ La transcription automatique comporte des erreurs de mots (« lièvre » pour *l
 
 ## 2. Comparaison avec PixelPro Anim
 
-Légende : ✅ présent · 🆕 ajouté en 2.6 ou 2.7 · 🟡 partiel · ❌ manquant · ⛔ hors du champ d'une application mobile
+Légende : ✅ présent · 🆕 ajouté en 2.6, 2.7 ou 2.8 · 🟡 partiel · ❌ manquant · ⛔ hors du champ d'une application mobile
 
 | Fonction montrée | PixelPro Anim | Commentaire |
 |---|---|---|
@@ -42,7 +42,7 @@ Légende : ✅ présent · 🆕 ajouté en 2.6 ou 2.7 · 🟡 partiel · ❌ man
 | Feuille d'exposition + timeline | ✅ | Bouton Calques. |
 | Vue nodale | ⛔ | Trop lourd sur téléphone ; les propriétés de calque (parent, masque, effets) en tiennent lieu. |
 | Vecteur pur | ✅ | Tout le dessin est vectoriel. |
-| Bitmap / vecteur texturé | 🟡 | Styles crayon, marqueur, aérographe, calligraphie ; pas de vraie texture de pinceau ni de décalage aléatoire. |
+| Bitmap / vecteur texturé | 🆕 2.8 | Pinceau texturé : empreintes dispersées (nombre et dispersion réglables, tirage aléatoire stable). Pas de texture importée ni de vrai calque bitmap. |
 | Opacité du crayon selon pression / vitesse | 🆕 2.7 | Pinceau › « Pression » : épaisseur, opacité ou les deux ; « Vitesse du doigt » simule la pression sans stylet. L'inclinaison du stylet n'est pas utilisée. |
 | Guides de symétrie | 🆕 | Verticale, horizontale, double ; en 2.7, axe déplaçable (« Déplacer l'axe »), verrouillable, aimanté au centre. L'axe ne pivote pas. |
 | Marqueurs clé / extrême / intervalle | 🆕 | Appui long sur une image › Marquer ; pastille C / E / I sur la miniature ; pelure et feuilletage filtrables. |
@@ -50,7 +50,7 @@ Légende : ✅ présent · 🆕 ajouté en 2.6 ou 2.7 · 🟡 partiel · ❌ man
 | Vue de référence | 🆕 2.7 | Panneau flottant (image modèle ou palette du projet), déplaçable et redimensionnable ; le toucher prend la couleur. |
 | Trait et couleur séparés | ✅ | Couches Trait / Couleur / Dessus / Dessous dans chaque dessin. |
 | Fermeture des zones ouvertes | ✅ | « Fermer les trous » du pot de peinture. |
-| Modes de peinture | 🆕 | Peindre, Zones vides, Repeindre, Dépeindre. Encre seule : via Lasso › Couleur du trait. Trait invisible : ❌. |
+| Modes de peinture | 🆕 | Peindre, Zones vides, Repeindre, Dépeindre. Encre seule : via Lasso › Couleur du trait. Trait invisible : 🆕 2.8 (pastille du pinceau). |
 | Peindre toutes les images d'un coup | 🟡 | « Remplacer partout » une couleur de la palette. |
 | Pantins, *pegs*, pivots | ✅ | Parent, pivot, clés interpolées, limites de rotation. |
 | Os et cinématique inverse | ✅ | Os, IK, contrôleurs, limites anatomiques. |
@@ -58,13 +58,13 @@ Légende : ✅ présent · 🆕 ajouté en 2.6 ou 2.7 · 🟡 partiel · ❌ man
 | Courbes et enveloppes de déformation | ❌ | |
 | Substitution de dessins | ✅ | |
 | Lip-sync automatique | ✅ | Bouches A à X, détection d'après le son. |
-| *Master controllers* (interpolation de poses de tête) | 🆕 2.7 | « Mélanger des poses » : 2 à 4 poses enregistrées, un curseur interpole transformations et os ; le dessin bascule à mi-chemin. Le curseur n'est pas encore enregistré dans le projet. |
+| *Master controllers* (interpolation de poses de tête) | 🆕 2.7 | « Mélanger des poses » : 2 à 4 poses enregistrées, un curseur interpole transformations et os ; le dessin bascule à mi-chemin. En 2.8, les curseurs sont enregistrés dans le projet. |
 | Actions animées en bibliothèque | 🟡 | Un élément garde ses calques ; à valider pour un cycle complet. |
 | Multiplan, parallaxe | ✅ | Profondeur des calques + caméra. |
 | Vues de dessus / de côté | ❌ | |
 | 3D (modèles, toon shader, rendu Blender / Maya) | ⛔ | |
-| Effets : lueur, flou, ombre, couleurs | ✅ | Par calque ; effets non animés dans le temps. |
-| Courbes de couleur sur toute la scène | ❌ | |
+| Effets : lueur, flou, ombre, couleurs | ✅ 🆕 2.8 | Par calque ; animables dans le temps par clés d'effets (2.8). |
+| Courbes de couleur sur toute la scène | 🆕 2.8 | Étalonnage du film appliqué à l'export (noirs, tons moyens, hautes lumières, contraste, saturation, température). Non visible pendant le dessin. |
 | Effet sur une partie du personnage / caches | 🟡 | Masques de calque (clip / clip inversé). |
 | Exports PNG / JPEG / MP4 / GIF / SVG / PDF | ✅ | Jusqu'en 4K. |
 | 8K, EXR, export After Effects | ❌ | 8K peu réaliste sur téléphone. |
@@ -74,9 +74,11 @@ Légende : ✅ présent · 🆕 ajouté en 2.6 ou 2.7 · 🟡 partiel · ❌ man
 
 Réalisées en 2.7 : axe de symétrie déplaçable, opacité selon la pression (et la vitesse du doigt), outil Couper, vue de référence flottante, mélange de poses.
 
+Réalisées en 2.8 : curseurs de poses enregistrés, trait invisible, étalonnage du film, effets animables, pinceau texturé, icônes redessinées.
+
 Suivantes (à valider) :
-1. **Curseur de poses enregistré** dans le projet (réutilisable sans repasser par la bibliothèque).
-2. **Trait invisible** pour fermer les zones de couleur sans trait visible.
-3. **Courbes de couleur / étalonnage** sur toute la scène à l'export.
-4. **Effets animables** dans le temps (lueur, flou qui varient).
-5. **Pinceau texturé** avec dispersion aléatoire des empreintes.
+1. **Étalonnage visible dans l'éditeur** (aperçu en direct, pas seulement à l'export).
+2. **Courbes de déformation** sur les traits vectoriels.
+3. **Pivot de l'axe de symétrie** (axe incliné).
+4. **Modèle de nom de fichier** personnalisable à l'export.
+5. **Texture de pinceau importée** (image de grain).

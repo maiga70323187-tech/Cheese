@@ -10,9 +10,22 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-2.7.0.apk`](dist/PixelProAnim-2.7.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-2.8.0.apk`](dist/PixelProAnim-2.8.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
+
+## Nouveautés v2.8.0
+
+| Fonction | Où la trouver |
+|---|---|
+| **Icônes redessinées** | 69 icônes deux tons (trait + aplat bleu léger), coins arrondis ; l'accueil n'utilise plus d'émojis |
+| **Curseurs de poses enregistrés** | Menu ⋮ › « Curseurs de poses » : un mélange de poses gardé dans le projet (« Garder dans le projet »), réutilisable sans passer par la bibliothèque |
+| **Trait invisible** | Pastille du pinceau ou des formes › « Trait invisible » : le trait ferme les zones de couleur mais n'apparaît pas au rendu (guide pointillé dans l'éditeur seulement) |
+| **Étalonnage du film** | Menu ⋮ › Mise en scène › « Étalonnage du film », ou en tête du panneau d'export : noirs, tons moyens, hautes lumières, contraste, saturation, température, avec courbe et aperçu |
+| **Effets animés** | Propriétés du calque › Effets › « ◆ Clé d'effets ici » : lueur, flou, ombre, couleurs varient dans le temps (interpolation entre les clés) |
+| **Pinceau texturé** | Pinceau › Style › « Pinceau texturé » : empreintes dispersées ; pastille « Texture… » pour le nombre d'empreintes et la dispersion |
+
+<img src="docs/captures/icones.png" width="420">
 
 ## Nouveautés v2.7.0
 
@@ -52,7 +65,7 @@ Direction artistique « carnet à feuilleter », pensée pour le téléphone et 
 - le mode **pro** (feuille d'exposition des calques, clés, sons) reste à un geste : bouton Calques ;
 - **accueil** : cartes de projets avec badges durée / cadence, barre du bas avec grand bouton « + ».
 
-## Fonctions (v2.7.0)
+## Fonctions (v2.8.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :

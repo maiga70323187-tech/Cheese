@@ -39,7 +39,8 @@ object PressureFx {
 /** Rendu du trait (pinceaux « texturés »). */
 enum class BrushStyle(val label: String) {
     SMOOTH("Pinceau lisse"), PENCIL("Crayon (grain)"), MARKER("Marqueur"), AIRBRUSH("Aérographe (flou)"),
-    CALLIGRAPHY("Calligraphie (plume biseautée)")
+    CALLIGRAPHY("Calligraphie (plume biseautée)"),
+    SCATTER("Pinceau texturé (empreintes dispersées)")
 }
 
 enum class FillType(val label: String) {
@@ -100,6 +101,11 @@ class Stroke(
     val bone: Int = -1,
     /** Effet de la pression du stylet : 0 = épaisseur, 1 = opacité, 2 = les deux (voir PressureFx). */
     val pressureFx: Int = 0,
+    /** Trait invisible : ferme les zones de couleur sans apparaître au rendu final. */
+    val invisible: Boolean = false,
+    /** Pinceau texturé : dispersion des empreintes (en largeurs de trait) et nombre d'empreintes par pas. */
+    val scatter: Float = 0.6f,
+    val stamps: Int = 3,
 ) {
     val pointCount: Int get() = points.size / 2
 
@@ -114,7 +120,9 @@ class Stroke(
         style: BrushStyle = this.style, text: String? = this.text, font: Int = this.font, angle: Float = this.angle,
         reveal: Float = this.reveal, fillType: FillType = this.fillType, fillColor2: Int? = this.fillColor2,
         textAnim: Int = this.textAnim, art: Int = this.art, bone: Int = this.bone, pressureFx: Int = this.pressureFx,
-    ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2, textAnim, art, bone, pressureFx)
+        invisible: Boolean = this.invisible, scatter: Float = this.scatter, stamps: Int = this.stamps,
+    ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2, textAnim, art, bone, pressureFx,
+        invisible, scatter, stamps)
 
     fun withFill(c: Int?) = copy(fillColor = c)
 
@@ -453,7 +461,103 @@ data class LayerEffects(
 ) {
     val hasColorAdjust get() = hue != 0f || saturation != 1f || brightness != 0f || contrast != 1f
     val isEmpty get() = blur == 0f && glow == 0f && shadow == 0f && wave == 0f && !hasColorAdjust
+
+    companion object {
+        private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
+        private fun mixColor(a: Int, b: Int, t: Float): Int {
+            fun ch(sh: Int) = (mix(((a ushr sh) and 0xFF).toFloat(), ((b ushr sh) and 0xFF).toFloat(), t) + 0.5f).toInt().coerceIn(0, 255) shl sh
+            return ch(24) or ch(16) or ch(8) or ch(0)
+        }
+
+        /** Effets intermédiaires entre deux clés (animation des effets). */
+        fun lerp(a: LayerEffects, b: LayerEffects, t: Float) = LayerEffects(
+            mix(a.blur, b.blur, t), mix(a.glow, b.glow, t), mixColor(a.glowColor, b.glowColor, t),
+            mix(a.shadow, b.shadow, t), mixColor(a.shadowColor, b.shadowColor, t),
+            mix(a.hue, b.hue, t), mix(a.saturation, b.saturation, t), mix(a.brightness, b.brightness, t), mix(a.contrast, b.contrast, t),
+            mix(a.wave, b.wave, t), mix(a.waveLength, b.waveLength, t), mix(a.waveSpeed, b.waveSpeed, t),
+        )
+    }
 }
+
+/**
+ * Étalonnage de tout le film (appliqué à l'export) : courbe des tons (noirs, tons moyens, hautes lumières, contraste)
+ * puis couleur (saturation, température). Valeurs de -1 à 1, sauf la saturation (1 = inchangée).
+ */
+data class ColorGrade(
+    val shadows: Float = 0f,
+    val midtones: Float = 0f,
+    val highlights: Float = 0f,
+    val contrast: Float = 0f,
+    val saturation: Float = 1f,
+    val temperature: Float = 0f,
+) {
+    val isNeutral get() = shadows == 0f && midtones == 0f && highlights == 0f && contrast == 0f && saturation == 1f && temperature == 0f
+
+    /** Courbe des tons (0..1 → 0..1). */
+    fun curve(x: Float): Float {
+        var y = x + shadows * 0.25f * (1f - x) * (1f - x) + highlights * 0.25f * x * x
+        y = y.coerceIn(0f, 1f)
+        if (midtones != 0f) y = Math.pow(y.toDouble(), Math.pow(2.0, -midtones.toDouble())).toFloat()
+        if (contrast != 0f) { val sm = y * y * (3f - 2f * y); y += contrast * (sm - y) }
+        return y.coerceIn(0f, 1f)
+    }
+
+    /** Applique l'étalonnage au bitmap (sur place). */
+    fun apply(b: Bitmap) {
+        if (isNeutral) return
+        val lut = IntArray(256) { (curve(it / 255f) * 255f + 0.5f).toInt() }
+        val warm = temperature * 20f
+        val w = b.width; val h = b.height
+        val row = IntArray(w)
+        for (y in 0 until h) {
+            b.getPixels(row, 0, w, 0, y, w, 1)
+            for (i in 0 until w) {
+                val c = row[i]
+                val a = c ushr 24
+                if (a == 0) continue
+                var r = lut[(c shr 16) and 0xFF] + warm
+                var g = lut[(c shr 8) and 0xFF].toFloat()
+                var bl = lut[c and 0xFF] - warm
+                if (saturation != 1f) {
+                    val l = 0.299f * r + 0.587f * g + 0.114f * bl
+                    r = l + (r - l) * saturation; g = l + (g - l) * saturation; bl = l + (bl - l) * saturation
+                }
+                row[i] = (a shl 24) or (r.toInt().coerceIn(0, 255) shl 16) or (g.toInt().coerceIn(0, 255) shl 8) or bl.toInt().coerceIn(0, 255)
+            }
+            b.setPixels(row, 0, w, 0, y, w, 1)
+        }
+    }
+}
+
+/** Pose enregistrable : transformations, angles des os et nom du dessin exposé, par nom de calque. */
+data class PoseData(
+    val transforms: Map<String, Transform> = emptyMap(),
+    val bones: Map<String, FloatArray> = emptyMap(),
+    val drawings: Map<String, String> = emptyMap(),
+) {
+    companion object {
+        fun lerp(a: PoseData, b: PoseData, t: Float): PoseData {
+            val tr = HashMap<String, Transform>()
+            for (k in a.transforms.keys + b.transforms.keys) {
+                val x = a.transforms[k]; val y = b.transforms[k]
+                tr[k] = if (x != null && y != null) Transform.lerp(x, y, t) else (x ?: y)!!
+            }
+            val bo = HashMap<String, FloatArray>()
+            for (k in a.bones.keys + b.bones.keys) {
+                val x = a.bones[k]; val y = b.bones[k]
+                bo[k] = if (x != null && y != null) FloatArray(maxOf(x.size, y.size)) { j ->
+                    val u = x.getOrElse(j) { 0f }; u + (y.getOrElse(j) { 0f } - u) * t
+                } else (x ?: y)!!
+            }
+            val near = if (t < 0.5f) a else b
+            val far = if (t < 0.5f) b else a
+            return PoseData(tr, bo, far.drawings + near.drawings)
+        }
+    }
+}
+
+/** Curseur de poses enregistré dans le projet (équivalent d'un « master controller »). */
+data class PoseSlider(val name: String, val names: List<String>, val poses: List<PoseData>, val value: Float = 0f)
 
 enum class ParticlePreset(val label: String) {
     RAIN("Pluie"), SNOW("Neige"), SPARKS("Étincelles"), DUST("Poussière"), BUBBLES("Bulles"),
@@ -526,6 +630,18 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
         return t.copy(rotation = t.rotation.coerceIn(lo, hi))
     }
     var effects = LayerEffects()
+    /** Clés d'effets (effets animés) : vide = effets fixes (`effects`). */
+    var effectKeys = TreeMap<Int, LayerEffects>()
+
+    /** Effets à l'image donnée (interpolés entre les clés d'effets). */
+    fun effectsAt(frame: Int): LayerEffects {
+        if (effectKeys.isEmpty()) return effects
+        val a = effectKeys.floorEntry(frame)
+        val b = effectKeys.ceilingEntry(frame)
+        if (a == null) return b!!.value
+        if (b == null || a.key == b.key) return a.value
+        return LayerEffects.lerp(a.value, b.value, (frame - a.key).toFloat() / (b.key - a.key))
+    }
     var particles: ParticleSettings? = null
 
     /** Image de début d'exposition → dessin (instances partageables). */
@@ -600,6 +716,7 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
         l.parentId = parentId; l.pivotX = pivotX; l.pivotY = pivotY; l.depth = depth
         l.rotMin = rotMin; l.rotMax = rotMax; l.sourceCharacter = sourceCharacter; l.characterRoot = characterRoot
         l.blend = blend; l.clip = clip; l.clipInvert = clipInvert; l.effects = effects; l.particles = particles
+        l.effectKeys = TreeMap(effectKeys)
         val map = IdentityHashMap<Drawing, Drawing>()
         val d = TreeMap<Int, Drawing>()
         for ((k, v) in drawings) d[k] = map.getOrPut(v) { v.copy() }
@@ -667,6 +784,10 @@ class Project(
     var markers = TreeMap<Int, String>()
     /** Pistes son (voix, musique, bruitages), mixées à l'export. La première sert au lip-sync. */
     val audioTracks = mutableListOf<AudioClip>()
+    /** Étalonnage du film, appliqué à l'export. */
+    var grade = ColorGrade()
+    /** Curseurs de poses enregistrés (tête de face ↔ profil…). */
+    val poseSliders = mutableListOf<PoseSlider>()
     var audio: AudioClip?
         get() = audioTracks.firstOrNull()
         set(v) {
@@ -755,6 +876,8 @@ class Project(
         p.palette.addAll(palette)
         p.markers = TreeMap(markers)
         audioTracks.forEach { p.audioTracks.add(it.copy()) }
+        p.grade = grade
+        p.poseSliders.addAll(poseSliders)
         return p
     }
 

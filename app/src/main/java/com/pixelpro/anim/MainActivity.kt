@@ -536,7 +536,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
     /** Options propres à l'outil actif (sélection, styles, remplissage, pivot…), dans la pastille flottante. */
     private fun refreshContext() {
         val key = "${editor.eraserWhole}|${editor.boneAdjust}|${editor.currentArt}|${editor.layer?.bones?.size}|${editor.pointEdit}|${editor.boneIK}|${editor.motionPath != null}|${editor.selection.size}|${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
-            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}|$fullscreen|${editor.symmetry}|${editor.fillMode}|${editor.symAxisEdit}|${editor.pressureFx}|${editor.speedPressure}"
+            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}|$fullscreen|${editor.symmetry}|${editor.fillMode}|${editor.symAxisEdit}|${editor.pressureFx}|${editor.speedPressure}|${editor.invisibleLine}"
         if (key == contextKey) return
         contextKey = key
         val bar = contextBar ?: return
@@ -586,6 +586,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             Tool.BRUSH, Tool.LINE, Tool.RECT, Tool.ELLIPSE, Tool.POLYLINE -> {
                 if (editor.tool == Tool.BRUSH) {
                     add(editor.brushStyle.label, "Style du trait et pinceaux enregistrés", "brush") { dialogs.showBrushStyle() }
+                    if (editor.brushStyle == com.pixelpro.anim.model.BrushStyle.SCATTER) add("Texture…", "Empreintes par pas et dispersion", "sparkle") { dialogs.showScatterOptions() }
                     add("Pression : ${com.pixelpro.anim.model.PressureFx.NAMES[editor.pressureFx]}", "Ce que la pression du stylet fait varier", "pressure") {
                         editor.pressureFx = (editor.pressureFx + 1) % 3
                         savePrefs(); editor.notifyChanged()
@@ -596,6 +597,11 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                         savePrefs(); editor.notifyChanged()
                         toast(if (editor.speedPressure) "Au doigt, la vitesse remplace la pression : allez vite pour affiner le trait" else "Vitesse du doigt désactivée")
                     }
+                }
+                add("Trait invisible", "Ferme une zone de couleur sans apparaître dans le film (repère pointillé)", "eye", editor.invisibleLine) {
+                    editor.invisibleLine = !editor.invisibleLine
+                    editor.notifyChanged()
+                    toast(if (editor.invisibleLine) "Traits invisibles : ils ferment les zones à peindre mais n'apparaissent pas au film" else "Traits visibles")
                 }
                 add("Couche : ${com.pixelpro.anim.model.Art.NAMES[editor.currentArt]}", "Trait / Couleur (sous les traits) / Dessus / Dessous", "layers") {
                     editor.currentArt = (editor.currentArt + 1) % 4
@@ -987,7 +993,8 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .item("user", "Insérer un personnage…", "Depuis « Mes personnages »") { showInsertCharacter() }
             .item("swap", "Mettre à jour les personnages du projet") { updateCharacters() }
             .item("book", "Bibliothèque : éléments et poses…") { dialogs.showLibrary() }
-            .item("blend", "Mélanger des poses…", "Tête de face ↔ trois-quarts ↔ profil, avec un curseur") { dialogs.showPoseBlend() }
+            .item("blend", if (editor.project.poseSliders.isEmpty()) "Mélanger des poses…" else "Curseurs de poses (${editor.project.poseSliders.size})…",
+                "Tête de face ↔ trois-quarts ↔ profil, avec un curseur") { dialogs.showPoseBlend() }
             .section("Importer")
             .item("image", "Ajouter une image", "Référence, décor, rotoscopie") { pickImage() }
             .item("sound", "Son : voix, musique, bruitages…") { dialogs.showAudio { pickAudio() } }
@@ -996,6 +1003,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .item("sparkle", "Particules", "Pluie, neige, étincelles, fumée, feu…") { dialogs.choosePreset() }
             .item("mouth", "Lip-sync") { dialogs.showLipSync() }
             .item("timer", "Séquence…", "Répéter, inverser, vitesse, intervalles") { dialogs.showSequenceOps() }
+            .item("grade", "Étalonnage du film…", "Courbes de couleur : nuit, coucher de soleil, contraste") { dialogs.showGrade() }
             .section("Affichage")
             .item("grid", "Grille, perspective, miroir, table lumineuse…") { dialogs.showViewOptions { canvasView?.resetView() } }
             .toggle("reference", "Vue de référence", refVisible) { showReference(it) }
@@ -1014,6 +1022,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
 
     private fun showExportSheet() {
         Sheet(this, "Exporter", "Les fichiers sont enregistrés dans la galerie ou dans Téléchargements")
+            .item("grade", if (editor.project.grade.isNeutral) "Étalonnage avant export…" else "Étalonnage : actif (modifier…)", "Courbes de couleur appliquées à tout le film") { dialogs.showGrade() }
             .item("film", "Vidéo MP4 (avec le son)", "Réseaux sociaux, YouTube, WhatsApp") { showExportVideo() }
             .item("film", "GIF animé") { showExportGif() }
             .item("image", "Image courante (PNG)") { exportCurrentFrame() }

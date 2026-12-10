@@ -289,11 +289,21 @@ class EditorDialogs(private val h: DialogHost) {
                 setOnCheckedChangeListener { _, c -> l.clip = c; e.notifyChanged() }
             })
             b.addView(label("Effets"))
-            fun fx(block: (com.pixelpro.anim.model.LayerEffects) -> com.pixelpro.anim.model.LayerEffects) { l.effects = block(l.effects); e.notifyChanged() }
-            val ef = l.effects
+            fun fx(block: (com.pixelpro.anim.model.LayerEffects) -> com.pixelpro.anim.model.LayerEffects) {
+                e.editEffects(l, block)
+            }
+            val ef = l.effectsAt(e.frame)
+            val keyInfo = note(effectKeysText(l))
+            b.addView(keyInfo)
+            if (l === e.layer) {
+                val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(button("◆ Clé d'effets ici") { e.setEffectKey(); keyInfo.text = effectKeysText(l); h.toast("Clé d'effets sur l'image ${e.frame + 1} : réglez les curseurs, puis allez à une autre image") })
+                row.addView(button("Suppr. la clé") { if (e.deleteEffectKey()) keyInfo.text = effectKeysText(l) else h.toast("Pas de clé d'effets sur cette image") })
+                b.addView(row)
+            }
             b.addView(slider("Flou", 0, 60, ef.blur.roundToInt()) { v -> fx { it.copy(blur = v.toFloat()) } })
             b.addView(slider("Lueur / halo", 0, 80, ef.glow.roundToInt()) { v -> fx { it.copy(glow = v.toFloat()) } })
-            b.addView(button("Couleur de la lueur…") { pickColor("Couleur de la lueur", l.effects.glowColor, false) { c -> fx { it.copy(glowColor = c) } } })
+            b.addView(button("Couleur de la lueur…") { pickColor("Couleur de la lueur", l.effectsAt(e.frame).glowColor, false) { c -> fx { it.copy(glowColor = c) } } })
             b.addView(slider("Ombre portée", 0, 60, ef.shadow.roundToInt()) { v -> fx { it.copy(shadow = v.toFloat()) } })
             b.addView(slider("Teinte (°)", -180, 180, ef.hue.roundToInt()) { v -> fx { it.copy(hue = v.toFloat()) } })
             b.addView(slider("Saturation", 0, 200, (ef.saturation * 100).roundToInt(), { "$it %" }) { v -> fx { it.copy(saturation = v / 100f) } })
@@ -313,6 +323,10 @@ class EditorDialogs(private val h: DialogHost) {
             .setNegativeButton("Annuler") { _, _ -> e.undo() }
             .setCancelable(false).show()
     }
+
+    private fun effectKeysText(l: Layer): String =
+        if (l.effectKeys.isEmpty()) "Effets fixes. Pour les animer (lueur qui pulse, flou qui arrive…), posez une clé d'effets ici, puis une autre à une autre image."
+        else "Effets animés : clés aux images ${l.effectKeys.keys.joinToString(", ") { "${it + 1}" }}. Les curseurs modifient la clé de l'image ${e.frame + 1} (créée au besoin)."
 
     // ------------------------------------------------------------------ Particules
 
@@ -517,10 +531,28 @@ class EditorDialogs(private val h: DialogHost) {
     }
 
     /**
-     * Mélange de poses (« master controller ») : on choisit 2 à 4 poses dans l'ordre (ex. face, trois-quarts, profil),
-     * puis un curseur passe de l'une à l'autre. Transformations et os sont interpolés ; le dessin suit la pose la plus proche.
+     * Curseurs de poses (« master controllers ») : un curseur passe de 2 à 4 poses enregistrées (ex. face, trois-quarts,
+     * profil). Transformations et os sont interpolés ; le dessin suit la pose la plus proche. Les curseurs peuvent être
+     * enregistrés dans le projet pour être réutilisés à chaque image.
      */
     fun showPoseBlend() {
+        val sliders = e.project.poseSliders
+        if (sliders.isEmpty()) { newPoseBlend(); return }
+        val labels = sliders.map { "🎚 ${it.name} (${it.names.joinToString(" → ")})" } + "➕ Nouveau curseur de poses…"
+        AlertDialog.Builder(a).setTitle("Curseurs de poses du projet")
+            .setItems(labels.toTypedArray()) { _, w ->
+                if (w == sliders.size) newPoseBlend()
+                else sliders[w].let { poseBlendSlider(it.names, it.poses, w, it.value) }
+            }
+            .setNeutralButton("Supprimer…") { _, _ ->
+                AlertDialog.Builder(a).setTitle("Supprimer un curseur").setItems(sliders.map { it.name }.toTypedArray()) { _, k ->
+                    e.removePoseSlider(k); h.toast("Curseur supprimé")
+                }.show()
+            }
+            .setNegativeButton("Fermer", null).show()
+    }
+
+    private fun newPoseBlend() {
         val poses = library.list(Library.Kind.POSE)
         if (poses.size < 2) {
             AlertDialog.Builder(a).setTitle("Mélanger des poses")
@@ -537,39 +569,42 @@ class EditorDialogs(private val h: DialogHost) {
             .setPositiveButton("Suivant") { _, _ ->
                 if (order.size !in 2..4) { h.toast("Choisissez de 2 à 4 poses"); return@setPositiveButton }
                 val data = runCatching { order.map { library.loadPose(poses[it]) } }.getOrElse { h.toast("Pose illisible : ${it.message}"); return@setPositiveButton }
-                poseBlendSlider(order.map { names[it] }, data)
+                poseBlendSlider(order.map { names[it] }, data, -1, 0f)
             }
             .setNegativeButton("Annuler", null).show()
     }
 
-    private fun poseBlendSlider(names: List<String>, data: List<com.pixelpro.anim.editor.PoseData>) {
+    /** @param index curseur enregistré dans le projet, ou -1 pour un mélange ponctuel (proposé à l'enregistrement). */
+    private fun poseBlendSlider(names: List<String>, data: List<com.pixelpro.anim.model.PoseData>, index: Int, start: Float) {
         val (scroll, b) = box()
         b.addView(note("Image ${e.frame + 1} : une clé est posée sur chaque calque concerné. Le dessin (bouche, tête…) bascule à mi-chemin."))
         val steps = 100 * (names.size - 1)
         val tv = TextView(a).apply { setTextColor(TEXT); textSize = 13f; setPadding(0, px(10), 0, px(2)) }
         fun describe(v: Float): String {
-            val i = kotlin.math.floor(v).toInt().coerceAtMost(names.size - 2)
+            val i = kotlin.math.floor(v).toInt().coerceIn(0, names.size - 2)
             val t = v - i
             return if (t < 0.01f) names[i] else if (t > 0.99f) names[i + 1] else "${names[i]} → ${names[i + 1]} : ${(t * 100).roundToInt()} %"
         }
         e.beginPoseBlend()
+        var value = start.coerceIn(0f, (names.size - 1).toFloat())
         var applied = 0
         val sb = SeekBar(a).apply {
             max = steps
+            progress = (value * 100).roundToInt()
             progressTintList = android.content.res.ColorStateList.valueOf(ACCENT)
             thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
-                    val v = p / 100f
-                    tv.text = describe(v)
-                    applied = e.blendPoses(data, v)
+                    value = p / 100f
+                    tv.text = describe(value)
+                    applied = e.blendPoses(data, value)
                 }
                 override fun onStartTrackingTouch(s: SeekBar) {}
                 override fun onStopTrackingTouch(s: SeekBar) {}
             })
         }
-        tv.text = describe(0f)
-        applied = e.blendPoses(data, 0f)
+        tv.text = describe(value)
+        applied = e.blendPoses(data, value)
         b.addView(tv)
         b.addView(sb, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val marks = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
@@ -578,15 +613,96 @@ class EditorDialogs(private val h: DialogHost) {
             gravity = when (k) { 0 -> Gravity.START; names.size - 1 -> Gravity.END; else -> Gravity.CENTER }
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         b.addView(marks)
-        AlertDialog.Builder(a).setTitle("Mélanger des poses").setView(scroll)
-            .setPositiveButton("Poser la clé") { _, _ ->
-                if (applied == 0) h.toast("Aucun calque de ce projet ne porte le nom des calques de ces poses")
-                else h.toast("Pose mélangée sur $applied calque(s), image ${e.frame + 1}")
-                h.refreshUi()
-            }
+        if (index < 0) b.addView(note("« Garder dans le projet » enregistre ce curseur : menu ⋮ › Curseurs de poses, à chaque image."))
+        fun done() {
+            if (index >= 0) e.rememberSliderValue(index, value)
+            if (applied == 0) h.toast("Aucun calque de ce projet ne porte le nom des calques de ces poses")
+            else h.toast("Pose mélangée sur $applied calque(s), image ${e.frame + 1}")
+            h.refreshUi()
+        }
+        val dlg = AlertDialog.Builder(a).setTitle(if (index >= 0) "Curseur : ${e.project.poseSliders[index].name}" else "Mélanger des poses").setView(scroll)
+            .setPositiveButton("Poser la clé") { _, _ -> done() }
             .setNegativeButton("Annuler") { _, _ -> e.undo(); h.refreshUi() }
             .setCancelable(false)
-            .show()
+        if (index < 0) dlg.setNeutralButton("Garder dans le projet") { _, _ ->
+            done()
+            askName("Nom du curseur", "Tête ${e.project.poseSliders.size + 1}") { n ->
+                e.addPoseSlider(n.ifBlank { "Curseur" }, names, data, value)
+                h.toast("Curseur « ${n.ifBlank { "Curseur" }} » enregistré dans le projet")
+            }
+        }
+        dlg.show()
+    }
+
+    // ------------------------------------------------------------------ Étalonnage
+
+    /** Étalonnage du film (courbes de couleur), avec aperçu de l'image courante et de la courbe des tons. */
+    fun showGrade() {
+        val p = e.project
+        val before = p.grade
+        var g = p.grade
+        val (scroll, b) = box()
+        val pw = px(260); val ph = (pw * p.height / p.width.toFloat()).roundToInt().coerceAtLeast(1)
+        val src = runCatching { com.pixelpro.anim.export.FrameRenderer.render(p.deepCopy().also { it.grade = com.pixelpro.anim.model.ColorGrade() }, e.frame, pw, ph, transparent = false) }.getOrNull()
+        val preview = android.widget.ImageView(a).apply { adjustViewBounds = true }
+        val curve = object : View(a) {
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(c: android.graphics.Canvas) {
+                val w = width.toFloat(); val h = height.toFloat()
+                paint.style = android.graphics.Paint.Style.FILL; paint.color = 0xFFF3F6FB.toInt()
+                c.drawRect(0f, 0f, w, h, paint)
+                paint.style = android.graphics.Paint.Style.STROKE; paint.strokeWidth = dp; paint.color = 0x2214213D
+                for (k in 1..3) { c.drawLine(w * k / 4, 0f, w * k / 4, h, paint); c.drawLine(0f, h * k / 4, w, h * k / 4, paint) }
+                c.drawLine(0f, h, w, 0f, paint)
+                paint.color = ACCENT; paint.strokeWidth = 2.5f * dp
+                val path = android.graphics.Path()
+                for (i in 0..64) { val x = i / 64f; val y = g.curve(x); if (i == 0) path.moveTo(0f, h * (1 - y)) else path.lineTo(w * x, h * (1 - y)) }
+                c.drawPath(path, paint)
+            }
+        }
+        fun refresh() {
+            p.grade = g
+            src?.let { s -> preview.setImageBitmap(s.copy(android.graphics.Bitmap.Config.ARGB_8888, true).also { g.apply(it) }) }
+            curve.invalidate()
+        }
+        b.addView(preview, LinearLayout.LayoutParams(pw, ph).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(6) })
+        b.addView(label("Courbe des tons"))
+        b.addView(curve, LinearLayout.LayoutParams(px(140), px(100)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        fun pct(v: Float) = (v * 100).roundToInt()
+        b.addView(slider("Noirs (ombres)", -100, 100, pct(g.shadows)) { g = g.copy(shadows = it / 100f); refresh() })
+        b.addView(slider("Tons moyens", -100, 100, pct(g.midtones)) { g = g.copy(midtones = it / 100f); refresh() })
+        b.addView(slider("Hautes lumières", -100, 100, pct(g.highlights)) { g = g.copy(highlights = it / 100f); refresh() })
+        b.addView(slider("Contraste (courbe en S)", -100, 100, pct(g.contrast)) { g = g.copy(contrast = it / 100f); refresh() })
+        b.addView(label("Couleur"))
+        b.addView(slider("Saturation", 0, 200, pct(g.saturation), { "$it %" }) { g = g.copy(saturation = it / 100f); refresh() })
+        b.addView(slider("Température (froid ↔ chaud)", -100, 100, pct(g.temperature)) { g = g.copy(temperature = it / 100f); refresh() })
+        b.addView(note("Appliqué à tout le film à l'export (vidéo, GIF, images, sprites). L'éditeur garde les couleurs d'origine pour dessiner. " +
+            "Exemples : nuit = tons moyens −30, température −40 ; soleil couchant = température +50, saturation 120 %."))
+        refresh()
+        AlertDialog.Builder(a).setTitle("Étalonnage du film").setView(scroll)
+            .setPositiveButton("Appliquer") { _, _ ->
+                p.grade = before
+                if (g != before) { e.checkpoint(); p.grade = g; e.notifyChanged() }
+                h.toast(if (g.isNeutral) "Étalonnage neutre" else "Étalonnage appliqué à l'export")
+            }
+            .setNeutralButton("Neutre") { _, _ ->
+                p.grade = before
+                if (!before.isNeutral) { e.checkpoint(); p.grade = com.pixelpro.anim.model.ColorGrade(); e.notifyChanged() }
+                h.toast("Étalonnage remis à zéro")
+            }
+            .setNegativeButton("Annuler") { _, _ -> p.grade = before }
+            .setCancelable(false).show()
+    }
+
+    // ------------------------------------------------------------------ Pinceau texturé
+
+    fun showScatterOptions() {
+        val (scroll, b) = box()
+        b.addView(note("Le trait est fait d'empreintes rondes posées le long du geste, avec un tirage aléatoire fixe pour chaque trait."))
+        b.addView(slider("Empreintes par pas", 1, 12, e.brushStamps) { e.brushStamps = it })
+        b.addView(slider("Dispersion (× taille du trait)", 0, 300, (e.brushScatter * 100).roundToInt(), { "${it / 100f}" }) { e.brushScatter = it / 100f })
+        b.addView(note("Conseils : craie = 4 empreintes, dispersion 0,4 ; bombe de peinture = 10 empreintes, dispersion 2 ; feuillage = 3 empreintes, dispersion 1,5 avec une grosse taille."))
+        AlertDialog.Builder(a).setTitle("Pinceau texturé").setView(scroll).setPositiveButton("OK") { _, _ -> h.refreshUi() }.show()
     }
 
     fun showLibrary() {
@@ -626,6 +742,7 @@ class EditorDialogs(private val h: DialogHost) {
                     w < styles.size -> {
                         e.brushStyle = styles[w]
                         if (e.tool == Tool.SELECT && e.hasSelection()) e.styleSelection(style = e.brushStyle)
+                        if (e.brushStyle == BrushStyle.SCATTER) showScatterOptions()
                     }
                     w < styles.size + presets.length() -> {
                         val o = presets.getJSONObject(w - styles.size)

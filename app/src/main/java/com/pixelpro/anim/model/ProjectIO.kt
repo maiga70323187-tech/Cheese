@@ -44,6 +44,14 @@ object ProjectIO {
                     .put("peaks", floatsToString(a.peaks, 100f)))
             }
         })
+        if (!p.grade.isNeutral) o.put("grade", JSONObject().put("sh", r(p.grade.shadows)).put("mid", r(p.grade.midtones))
+            .put("hi", r(p.grade.highlights)).put("con", r(p.grade.contrast)).put("sat", r(p.grade.saturation)).put("temp", r(p.grade.temperature)))
+        if (p.poseSliders.isNotEmpty()) o.put("poseSliders", JSONArray().apply {
+            p.poseSliders.forEach { ps ->
+                put(JSONObject().put("name", ps.name).put("value", r(ps.value))
+                    .put("names", JSONArray(ps.names)).put("poses", JSONArray().apply { ps.poses.forEach { put(poseToJson(it)) } }))
+            }
+        })
         o.put("layers", JSONArray().apply { p.layers.forEach { put(layerToJson(it)) } })
         return o
     }
@@ -66,6 +74,7 @@ object ProjectIO {
         l.sourceCharacter?.let { lo.put("srcChar", it) }
         if (l.characterRoot) lo.put("charRoot", true)
         if (!l.effects.isEmpty) lo.put("fx", fxToJson(l.effects))
+        if (l.effectKeys.isNotEmpty()) lo.put("fxKeys", JSONArray().apply { l.effectKeys.forEach { (f, e) -> put(JSONObject().put("f", f).put("fx", fxToJson(e))) } })
         l.particles?.let { lo.put("particles", particlesToJson(it)) }
         l.imageData?.let { lo.put("image", it) }
         l.imageRect?.let { lo.put("imgRect", JSONArray().put(r(it.left)).put(r(it.top)).put(r(it.right)).put(r(it.bottom))) }
@@ -133,6 +142,40 @@ object ProjectIO {
         )
     }
 
+    /** Pose (bibliothèque ou curseur de poses) : transformations, os, dessins exposés. */
+    fun poseToJson(pose: PoseData): JSONObject {
+        val p = JSONObject()
+        for ((k, t) in pose.transforms) {
+            p.put(k, JSONArray().put(t.tx.toDouble()).put(t.ty.toDouble()).put(t.rotation.toDouble())
+                .put(t.sx.toDouble()).put(t.sy.toDouble()).put(t.alpha.toDouble()))
+        }
+        val o = JSONObject().put("pose", p)
+        if (pose.bones.isNotEmpty()) o.put("bones", JSONObject().apply {
+            for ((k, a) in pose.bones) put(k, JSONArray().apply { a.forEach { put(it.toDouble()) } })
+        })
+        if (pose.drawings.isNotEmpty()) o.put("drawings", JSONObject(pose.drawings as Map<*, *>))
+        return o
+    }
+
+    fun poseFromJson(o: JSONObject): PoseData {
+        val p = o.getJSONObject("pose")
+        val out = HashMap<String, Transform>()
+        for (k in p.keys()) {
+            val a = p.getJSONArray(k)
+            out[k] = Transform(
+                a.getDouble(0).toFloat(), a.getDouble(1).toFloat(), a.getDouble(2).toFloat(),
+                a.getDouble(3).toFloat(), a.getDouble(4).toFloat(), a.optDouble(5, 1.0).toFloat(), 0f, Interp.LINEAR,
+            )
+        }
+        val bones = HashMap<String, FloatArray>()
+        o.optJSONObject("bones")?.let { b ->
+            for (k in b.keys()) { val a = b.getJSONArray(k); bones[k] = FloatArray(a.length()) { a.getDouble(it).toFloat() } }
+        }
+        val drawings = HashMap<String, String>()
+        o.optJSONObject("drawings")?.let { d -> for (k in d.keys()) drawings[k] = d.getString(k) }
+        return PoseData(out, bones, drawings)
+    }
+
     fun strokeToJson(s: Stroke): JSONObject {
         val o = JSONObject()
         o.put("k", s.kind.name)
@@ -152,6 +195,8 @@ object ProjectIO {
         if (s.art != Art.LINE) o.put("art", s.art)
         if (s.bone >= 0) o.put("bn", s.bone)
         if (s.pressureFx != 0) o.put("pf", s.pressureFx)
+        if (s.invisible) o.put("inv", true)
+        if (s.style == BrushStyle.SCATTER) { o.put("sc", r(s.scatter)); o.put("sn", s.stamps) }
         return o
     }
 
@@ -192,6 +237,18 @@ object ProjectIO {
         )
         o.optJSONObject("audio")?.let { p.audioTracks.add(clip(it)) }
         o.optJSONArray("tracks")?.let { t -> for (i in 0 until t.length()) p.audioTracks.add(clip(t.getJSONObject(i))) }
+        o.optJSONObject("grade")?.let { g ->
+            p.grade = ColorGrade(g.optDouble("sh", 0.0).toFloat(), g.optDouble("mid", 0.0).toFloat(), g.optDouble("hi", 0.0).toFloat(),
+                g.optDouble("con", 0.0).toFloat(), g.optDouble("sat", 1.0).toFloat(), g.optDouble("temp", 0.0).toFloat())
+        }
+        o.optJSONArray("poseSliders")?.let { a ->
+            for (i in 0 until a.length()) runCatching {
+                val ps = a.getJSONObject(i)
+                val n = ps.getJSONArray("names"); val po = ps.getJSONArray("poses")
+                p.poseSliders.add(PoseSlider(ps.getString("name"), (0 until n.length()).map { n.getString(it) },
+                    (0 until po.length()).map { poseFromJson(po.getJSONObject(it)) }, ps.optDouble("value", 0.0).toFloat()))
+            }
+        }
         val layers = o.optJSONArray("layers") ?: JSONArray()
         for (i in 0 until layers.length()) p.layers.add(layerFromJson(layers.getJSONObject(i)))
         if (p.layers.none { it.type != LayerType.CAMERA }) p.layers.add(0, Layer("Calque 1").apply { drawings[0] = Drawing("1") })
@@ -216,6 +273,7 @@ object ProjectIO {
         l.sourceCharacter = lo.optString("srcChar", "").ifEmpty { null }
         l.characterRoot = lo.optBoolean("charRoot", false)
         lo.optJSONObject("fx")?.let { l.effects = fxFromJson(it) }
+        lo.optJSONArray("fxKeys")?.let { a -> for (i in 0 until a.length()) { val k = a.getJSONObject(i); l.effectKeys[k.getInt("f")] = fxFromJson(k.getJSONObject("fx")) } }
         lo.optJSONObject("particles")?.let { l.particles = particlesFromJson(it) }
         lo.optJSONArray("imgRect")?.let { a ->
             l.imageRect = android.graphics.RectF(a.getDouble(0).toFloat(), a.getDouble(1).toFloat(), a.getDouble(2).toFloat(), a.getDouble(3).toFloat())
@@ -309,6 +367,9 @@ object ProjectIO {
             o.optInt("art", if (kind == ShapeKind.REGION) Art.COLOUR else Art.LINE),
             o.optInt("bn", -1),
             o.optInt("pf", 0),
+            o.optBoolean("inv", false),
+            o.optDouble("sc", 0.6).toFloat(),
+            o.optInt("sn", 3),
         )
     }
 

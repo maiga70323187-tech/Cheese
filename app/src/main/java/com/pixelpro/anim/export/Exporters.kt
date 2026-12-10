@@ -29,6 +29,8 @@ object FrameRenderer {
         c.scale(w / p.width.toFloat(), h / p.height.toFloat())
         c.clipRect(0f, 0f, p.width.toFloat(), p.height.toFloat())
         r.renderFrame(c, p, frame, Renderer.Options(drawBackground = !transparent))
+        // Étalonnage du film (courbe des tons, saturation, température)
+        p.grade.apply(bmp)
         return bmp
     }
 }

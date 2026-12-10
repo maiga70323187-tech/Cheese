@@ -138,7 +138,10 @@ class HomeActivity : Activity() {
         root.addView(text("Démarrage rapide", 12f, TEXT_DIM).apply { setPadding(0, px(14), 0, px(6)) })
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (f in ProjectDialogs.FORMATS) {
-            chips.addView(text(chipIcon(f) + "  " + f.short, 13f).apply {
+            chips.addView(text(f.short, 13f).apply {
+                setCompoundDrawablesWithIntrinsicBounds(icon(chipIcon(f), TEXT, 18), null, null, null)
+                compoundDrawablePadding = px(7)
+                gravity = Gravity.CENTER_VERTICAL
                 background = rounded(PANEL2, 18f)
                 setPadding(px(14), px(8), px(14), px(8))
                 setOnClickListener { quickCreate(f) }
@@ -147,10 +150,17 @@ class HomeActivity : Activity() {
         root.addView(HorizontalScrollView(this).apply { addView(chips); isHorizontalScrollBarEnabled = false })
 
         // Personnages
-        root.addView(text("🧍 Mes personnages" + if (loading) "" else "  (${characters.size})", 16f, TEXT, true).apply { setPadding(0, px(18), 0, px(4)) })
+        root.addView(text("Mes personnages" + if (loading) "" else "  (${characters.size})", 16f, TEXT, true).apply {
+            setCompoundDrawablesWithIntrinsicBounds(icon("user", ACCENT, 20), null, null, null)
+            compoundDrawablePadding = px(8)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, px(18), 0, px(4))
+        })
         root.addView(text("Créez, riggez et réutilisez vos personnages dans tous vos projets (Menu › Insérer un personnage).", 12f, TEXT_DIM).apply { setPadding(0, 0, 0, px(6)) })
         val charRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        charRow.addView(text("＋\nNouveau\npersonnage", 13f, 0xFFFFFFFF.toInt(), true).apply {
+        charRow.addView(text("Nouveau\npersonnage", 13f, 0xFFFFFFFF.toInt(), true).apply {
+            setCompoundDrawablesWithIntrinsicBounds(null, icon("plus", 0xFFFFFFFF.toInt(), 30), null, null)
+            compoundDrawablePadding = px(8)
             gravity = Gravity.CENTER
             background = rounded(ACCENT)
             setOnClickListener { newCharacter() }
@@ -160,7 +170,12 @@ class HomeActivity : Activity() {
 
         // Liste des projets
         val count = if (loading) "" else "  (${projects.size})"
-        root.addView(text("Mes projets$count", 16f, TEXT, true).apply { setPadding(0, px(18), 0, px(8)) })
+        root.addView(text("Mes projets$count", 16f, TEXT, true).apply {
+            setCompoundDrawablesWithIntrinsicBounds(icon("film", ACCENT, 20), null, null, null)
+            compoundDrawablePadding = px(8)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, px(18), 0, px(8))
+        })
 
         val content: View = when {
             loading -> text("Chargement…", 14f, TEXT_DIM).apply { gravity = Gravity.CENTER; setPadding(0, px(40), 0, 0) }
@@ -196,9 +211,11 @@ class HomeActivity : Activity() {
             addView(text(label, 10.5f, color).apply { gravity = Gravity.CENTER })
         }
         bar.addView(navItem("home", "Accueil", ACCENT) { }, LinearLayout.LayoutParams(0, MATCH, 1f))
-        bar.addView(text("＋", 24f, 0xFFFFFFFF.toInt(), true).apply {
-            gravity = Gravity.CENTER
+        bar.addView(ImageView(this).apply {
+            setImageDrawable(icon("plus", 0xFFFFFFFF.toInt(), 26, 2.4f))
+            scaleType = ImageView.ScaleType.CENTER
             background = rounded(ACCENT, 24f)
+            elevation = 3 * dp
             contentDescription = "Nouveau projet"
             isClickable = true
             setOnClickListener { ProjectDialogs.show(this@HomeActivity, null) { createAndOpen(it) } }
@@ -210,16 +227,23 @@ class HomeActivity : Activity() {
     }
 
     private fun chipIcon(f: ProjectDialogs.Format) = when {
-        f.h > f.w -> "▯"
-        f.h == f.w -> "□"
-        else -> "▭"
+        f.h > f.w -> "fmt_tall"
+        f.h == f.w -> "fmt_square"
+        else -> "fmt_wide"
     }
+
+    private fun icon(name: String, color: Int, sizeDp: Int, stroke: Float = 1.9f) =
+        com.pixelpro.anim.ui.Icons.IconDrawable(name, color, px(sizeDp), stroke).apply { setBounds(0, 0, px(sizeDp), px(sizeDp)) }
 
     private fun emptyState(): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         setPadding(px(24), px(36), px(24), 0)
-        addView(text("🎬", 48f).apply { gravity = Gravity.CENTER })
+        addView(ImageView(this@HomeActivity).apply {
+            setImageDrawable(icon("film", ACCENT, 44))
+            scaleType = ImageView.ScaleType.CENTER
+            background = rounded(PANEL2, 28f)
+        }, LinearLayout.LayoutParams(px(88), px(88)))
         addView(text("Aucun projet pour l'instant", 16f, TEXT, true).apply { gravity = Gravity.CENTER; setPadding(0, px(12), 0, px(6)) })
         addView(text(
             "Touchez le bouton « + » en bas ou choisissez un format de démarrage rapide (Reels, YouTube…). " +
@@ -269,10 +293,14 @@ class HomeActivity : Activity() {
             val secs = if (info.fps > 0) (info.frames / info.fps.toFloat()).roundToInt() else 0
             badges.addView(badge(String.format(Locale.FRANCE, "%d:%02d", secs / 60, secs % 60)))
             badges.addView(badge("${info.fps} i/s"))
-        } else badges.addView(badge("⚠️ illisible"))
+        } else badges.addView(badge("illisible").apply {
+            setCompoundDrawablesWithIntrinsicBounds(icon("warning", 0xFFFFFFFF.toInt(), 12), null, null, null)
+            compoundDrawablePadding = px(3)
+        })
         frame.addView(badges, android.widget.FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, px(6), px(6)) })
-        frame.addView(text("⋮", 18f, 0xFF14213D.toInt(), true).apply {
-            gravity = Gravity.CENTER
+        frame.addView(ImageView(this).apply {
+            setImageDrawable(icon("more", 0xFF14213D.toInt(), 18))
+            scaleType = ImageView.ScaleType.CENTER
             background = rounded(0xCCFFFFFF.toInt(), 14f)
             contentDescription = "Options du projet"
             setOnClickListener { showOptions(info) }
@@ -363,41 +391,35 @@ class HomeActivity : Activity() {
     }
 
     private fun characterOptions(info: ProjectInfo) {
-        val items = arrayOf("✏️  Ouvrir / modifier le rig", "✏️  Renommer", "⧉  Dupliquer (nouveau personnage indépendant)", "📤  Exporter / partager (.ppa)", "🗑  Supprimer", "ℹ️  Origine et licence")
-        AlertDialog.Builder(this).setTitle("🧍 " + info.name)
-            .setItems(items) { _, w ->
-                when (w) {
-                    0 -> open(info.file, character = true)
-                    1 -> rename(info, charRepo)
-                    2 -> runSafely("Duplication impossible") {
-                        val f = charRepo.duplicate(info.file)
-                        val p = charRepo.load(f)
-                        p.characterId = java.util.UUID.randomUUID().toString()
-                        charRepo.save(p, f)
-                        toast("Copie créée")
-                    }
-                    3 -> share(info)
-                    4 -> confirmDelete(info, charRepo)
-                    5 -> alert("Origine et licence", runCatching { charRepo.load(info.file).notes }.getOrNull() ?: "Personnage créé dans PixelPro Anim.")
+        com.pixelpro.anim.ui.Sheet(this, info.name, "Personnage")
+            .item("bone", "Ouvrir / modifier le rig") { open(info.file, character = true) }
+            .item("pencil", "Renommer") { rename(info, charRepo) }
+            .item("copy", "Dupliquer", "Nouveau personnage indépendant") {
+                runSafely("Duplication impossible") {
+                    val f = charRepo.duplicate(info.file)
+                    val p = charRepo.load(f)
+                    p.characterId = java.util.UUID.randomUUID().toString()
+                    charRepo.save(p, f)
+                    toast("Copie créée")
                 }
-            }.show()
+            }
+            .item("export", "Exporter / partager (.ppa)") { share(info) }
+            .item("info", "Origine et licence") {
+                alert("Origine et licence", runCatching { charRepo.load(info.file).notes }.getOrNull() ?: "Personnage créé dans PixelPro Anim.")
+            }
+            .item("trash", "Supprimer") { confirmDelete(info, charRepo) }
+            .show()
     }
 
     // ------------------------------------------------------------------ Gestion d'un projet
 
     private fun showOptions(info: ProjectInfo) {
-        val items = arrayOf("▶  Ouvrir", "✏️  Renommer", "⧉  Dupliquer", "📤  Exporter / partager (.ppa)", "🗑  Supprimer")
-        AlertDialog.Builder(this)
-            .setTitle(info.name)
-            .setItems(items) { _, w ->
-                when (w) {
-                    0 -> open(info.file)
-                    1 -> rename(info)
-                    2 -> runSafely("Duplication impossible") { repo.duplicate(info.file); toast("Copie créée") }
-                    3 -> share(info)
-                    4 -> confirmDelete(info)
-                }
-            }
+        com.pixelpro.anim.ui.Sheet(this, info.name)
+            .item("play", "Ouvrir") { open(info.file) }
+            .item("pencil", "Renommer") { rename(info) }
+            .item("copy", "Dupliquer") { runSafely("Duplication impossible") { repo.duplicate(info.file); toast("Copie créée") } }
+            .item("export", "Exporter / partager (.ppa)") { share(info) }
+            .item("trash", "Supprimer") { confirmDelete(info) }
             .show()
     }
 

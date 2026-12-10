@@ -122,7 +122,7 @@ class Renderer {
         val alpha = if (solidMask) 1f else layer.opacity * t.alpha * alphaMul
         if (alpha <= 0.01f) return
         p.layerMatrix(layer, atFrameForTransform, m)
-        val fx = if (tint == null && !solidMask) layer.effects else null
+        val fx = if (tint == null && !solidMask) layer.effectsAt(frame) else null
         val blend = if (solidMask || tint != null) BlendMode.NORMAL else layer.blend
         val needLayer = alpha < 0.999f || blend != BlendMode.NORMAL || (fx?.hasColorAdjust == true)
         val sc = if (needLayer) {
@@ -208,7 +208,7 @@ class Renderer {
                     val ang = layer.boneAnglesAt(frame)
                     if (ang.any { it != 0f }) BoneDeformer(layer.bones, ang) else null
                 } else null
-                val fx = layer.effects
+                val fx = layer.effectsAt(frame)
                 val wave = if (fx.wave > 0f) WaveDeformer(fx.wave, fx.waveLength, fx.waveSpeed, frame / p.fps.toFloat()) else null
                 for (art in 0..3) for (s in d.strokes) {
                     if (s.art != art) continue
@@ -310,6 +310,15 @@ class Renderer {
         }
         s.fillColor?.let { fc -> drawFill(c, s, fc, tint, alphaMul) }
         if (!s.hasLine) return
+        if (s.invisible) {
+            // Trait invisible : jamais rendu au film ; repère pointillé dans l'éditeur
+            if (showInvisible && tint == null) {
+                guide.strokeWidth = 0f
+                c.drawPath(s.path(), guide)
+            }
+            return
+        }
+        if (s.style == BrushStyle.SCATTER) { drawScatter(c, s, tint, alphaMul); return }
         val a = (Color.alpha(s.color) * alphaMul).toInt().coerceIn(0, 255)
         if (a == 0) return
         line.color = tint ?: s.color
@@ -331,7 +340,7 @@ class Renderer {
                 needLayer = true
                 alpha = (a * 0.6f).toInt()
             }
-            BrushStyle.CALLIGRAPHY -> {}
+            BrushStyle.CALLIGRAPHY, BrushStyle.SCATTER -> {}
             BrushStyle.AIRBRUSH -> {
                 if (mask == null) line.maskFilter = BlurMaskFilter(max(1f, s.width * 0.5f), BlurMaskFilter.Blur.NORMAL)
                 alpha = (a * 0.75f).toInt()
@@ -376,6 +385,60 @@ class Renderer {
         }
         line.pathEffect = null
         line.maskFilter = null
+    }
+
+    /** Affiche les traits invisibles (repères dans l'éditeur ; jamais à l'export). */
+    var showInvisible = false
+    private val guide = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0xCC00ACC1.toInt()
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(6f, 5f), 0f)
+    }
+    private val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    /**
+     * Pinceau texturé : empreintes rondes posées le long du trait, avec un nombre d'empreintes par pas et une dispersion
+     * aléatoire en X et Y (tirage fixe pour chaque trait : le rendu ne « grésille » pas d'une image à l'autre).
+     */
+    private fun drawScatter(c: Canvas, s: Stroke, tint: Int?, alphaMul: Float) {
+        val pts = s.outline()
+        val n = pts.size / 2
+        if (n == 0) return
+        val pr = s.pressures?.takeIf { it.size == s.pointCount && s.kind == ShapeKind.FREEHAND }
+        val base = tint ?: s.color
+        val a0 = Color.alpha(s.color) * alphaMul
+        var seed = 17L
+        for (i in 0 until minOf(pts.size, 8)) seed = seed * 31 + java.lang.Float.floatToIntBits(pts[i])
+        val rnd = java.util.Random(seed)
+        val step = max(0.8f, s.width * 0.35f)
+        val count = s.stamps.coerceIn(1, 12)
+        val spread = s.scatter * s.width
+        stampPaint.color = base
+        stampPaint.maskFilter = mask
+        fun stamp(x: Float, y: Float, p: Float) {
+            for (k in 0 until count) {
+                val dx = (rnd.nextFloat() * 2f - 1f) * spread
+                val dy = (rnd.nextFloat() * 2f - 1f) * spread
+                val r = s.width * 0.5f * (0.35f + 0.65f * rnd.nextFloat()) * (if (s.pressureFx != PressureFx.OPACITY) p else 1f)
+                val a = a0 * (0.35f + 0.4f * rnd.nextFloat()) * (if (s.pressureFx != PressureFx.WIDTH) (0.3f + 0.7f * p) else 1f)
+                stampPaint.alpha = a.toInt().coerceIn(0, 255)
+                c.drawCircle(x + dx, y + dy, max(0.4f, r), stampPaint)
+            }
+        }
+        if (n == 1) { stamp(pts[0], pts[1], pr?.get(0) ?: 1f); return }
+        var carry = 0f
+        for (i in 1 until n) {
+            val x0 = pts[2 * i - 2]; val y0 = pts[2 * i - 1]; val x1 = pts[2 * i]; val y1 = pts[2 * i + 1]
+            val len = kotlin.math.hypot(x1 - x0, y1 - y0)
+            var d = carry
+            while (d <= len) {
+                val t = if (len < 1e-6f) 0f else d / len
+                val p = if (pr != null) pr[i - 1] + (pr[i] - pr[i - 1]) * t else 1f
+                stamp(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, p)
+                d += step
+            }
+            carry = d - len
+        }
+        stampPaint.maskFilter = null
     }
 
     private fun drawFill(c: Canvas, s: Stroke, fc: Int, tint: Int?, alphaMul: Float) {
