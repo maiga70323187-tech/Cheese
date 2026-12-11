@@ -80,6 +80,8 @@ class Editor(initial: Project) {
     var stylusOnly = false
     var playing = false
     var pivotMode = false
+    /** Mode « Poser » de l'outil Transfo. : toucher un membre et glisser le fait pivoter autour de son articulation. */
+    var poseMode = false
     var boneAnimate = false
     var boneIK = false
     /** Mode « Ajuster » de l'outil Os : déplacer les articulations du squelette au repos. */
@@ -1096,6 +1098,75 @@ class Editor(initial: Project) {
         clearSelection()
         notifyChanged()
         return l
+    }
+
+    // ---------- Rig automatique (personnage animable depuis une image) ----------
+
+    /**
+     * Ajoute un personnage riggé automatiquement : l'image d'origine en papier calque (guide, jamais exportée),
+     * puis la racine et ses membres au-dessus des calques existants. Passe en mode « Poser ».
+     */
+    fun addRig(res: com.pixelpro.anim.engine.AutoRig.Result, bmp: Bitmap, data: String?, keepModel: Boolean): Layer {
+        checkpoint()
+        if (data != null) {
+            val img = Layer("Modèle du personnage", LayerType.IMAGE)
+            img.image = bmp
+            img.imageData = data
+            img.imageRect = RectF(res.imageRect)
+            img.opacity = 0.35f
+            img.locked = true
+            img.guide = true
+            img.visible = keepModel
+            project.layers.add(0, img)
+        }
+        project.layers.addAll(res.layers)
+        layerIndex = project.layers.indexOf(res.root)
+        clearSelection()
+        tool = Tool.TRANSFORM
+        pivotMode = false
+        poseMode = true
+        notifyChanged()
+        return res.root
+    }
+
+    /** Racine de personnage du calque (lui-même ou un ancêtre), ou null. */
+    fun characterRootOf(l: Layer?): Layer? {
+        var c = l; var guard = 0
+        while (c != null && guard++ < 64) { if (c.characterRoot) return c; c = project.layerById(c.parentId) }
+        return null
+    }
+
+    /** Personnages animables du projet (racines), le personnage du calque courant en premier. */
+    fun characterRoots(): List<Layer> {
+        val all = project.layers.filter { it.characterRoot }
+        val cur = characterRootOf(layer) ?: return all
+        return listOf(cur) + all.filter { it !== cur }
+    }
+
+    /** Applique des animations prêtes (en même temps) à partir de l'image courante. @return dernière image. */
+    fun applyRigAnimations(root: Layer?, anims: List<com.pixelpro.anim.engine.RigAnimations.Anim>): Int {
+        checkpoint()
+        val members = com.pixelpro.anim.engine.RigAnimations.members(project, root)
+        var end = frame
+        for (a in anims) end = maxOf(end, com.pixelpro.anim.engine.RigAnimations.apply(project, members, a, frame))
+        notifyChanged()
+        return end
+    }
+
+    /** Remet un personnage au repos (supprime ses clés et expositions animées). */
+    fun resetRig(root: Layer?) {
+        checkpoint()
+        com.pixelpro.anim.engine.RigAnimations.reset(com.pixelpro.anim.engine.RigAnimations.members(project, root))
+        notifyChanged()
+    }
+
+    /** Fait pivoter un membre (mode Poser) : clé à l'image courante, limitée par l'anatomie. */
+    fun poseRotate(l: Layer, rotation: Float, notify: Boolean = true) {
+        if (l.locked) return
+        val t = l.transformAt(frame)
+        l.transforms[frame] = l.clampRotation(t.copy(rotation = rotation))
+        if (frame >= project.frameCount) project.frameCount = frame + 1
+        if (notify) notifyChanged()
     }
 
     /** Calque automatique d'un calque image existant : dessin vectoriel juste au-dessus (mêmes transformations), image en papier calque. */

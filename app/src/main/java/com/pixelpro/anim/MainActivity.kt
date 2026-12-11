@@ -701,8 +701,16 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             Tool.TEXT -> add("Touchez la feuille pour écrire · ${com.pixelpro.anim.model.Fonts.NAMES[editor.textFont]}") {}
             Tool.TRANSFORM -> {
                 if (editor.layer?.type != LayerType.CAMERA) {
-                    add("Déplacer", selected = !editor.pivotMode) { editor.pivotMode = false; editor.notifyChanged() }
+                    if (editor.project.layers.any { it.characterRoot || (it.parentId != null && it.rotMin != null) }) {
+                        add("Poser", "Toucher un membre et glisser : il pivote autour de son articulation", selected = editor.poseMode) {
+                            editor.poseMode = true; editor.pivotMode = false; editor.notifyChanged()
+                            toast("Touchez un bras, une jambe ou la tête et glissez : la clé est posée sur cette image")
+                        }
+                        add("Animations…", "Animations toutes faites (saluer, marcher, sauter…)", "play") { dialogs.showRigAnimations() }
+                    }
+                    add("Déplacer", selected = !editor.pivotMode && !editor.poseMode) { editor.pivotMode = false; editor.poseMode = false; editor.notifyChanged() }
                     add("Pivot", "Placer l'articulation du calque", selected = editor.pivotMode) {
+                        editor.poseMode = false
                         editor.pivotMode = true
                         editor.notifyChanged()
                         toast("Touchez la scène pour placer le pivot (articulation)")
@@ -1000,6 +1008,8 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
 
     // ------------------------------------------------------------------ Hôtes des vues
 
+    override fun play() { if (!editor.playing) startPlayback() }
+
     override fun toast(msg: String) {
         currentToast?.cancel()
         currentToast = Toast.makeText(this, msg, Toast.LENGTH_SHORT).also { it.show() }
@@ -1031,6 +1041,8 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             }
             .toggle("brush", "Stylet uniquement (anti-paume)", editor.stylusOnly) { editor.stylusOnly = it; savePrefs() }
             .section("Calques et personnages")
+            .item("user", "Personnage animable depuis une image", "Rig automatique : membres articulés, yeux, bouche — prêt à animer") { pickImage(REQ_RIG) }
+            .item("play", "Animations toutes faites…", "Saluer, marcher, sauter, cligner, parler, danser") { dialogs.showRigAnimations() }
             .item("layers", if (timelineVisible) "Masquer les calques et la timeline" else "Afficher les calques et la timeline", "Feuille d'exposition, clés, sons") { toggleTimeline() }
             .item("plus", "Nouveau calque de dessin") { editor.addLayer(); toast("Calque ajouté au-dessus du calque actif") }
             .item("user", "Insérer un personnage…", "Depuis « Mes personnages »") { showInsertCharacter() }
@@ -1276,6 +1288,8 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         actions += "⚙️  Propriétés : parent, profondeur, fusion, masque, effets…" to { dialogs.showLayerProperties(i) }
         if (l.type == LayerType.PARTICLES) actions += "✨  Réglages des particules…" to { dialogs.showParticles(i) }
         if (l.type == LayerType.IMAGE && l.image != null) actions += "🪄  Calque automatique (vectoriser l'image)…" to { l.image?.let { dialogs.autoTrace(it, null, l) } }
+        if (l.type == LayerType.IMAGE && l.image != null) actions += "🧍  Personnage animable (rig automatique)…" to { l.image?.let { dialogs.autoRig(it, null, l) } }
+        if (editor.characterRootOf(l) != null) actions += "🎬  Animations toutes faites…" to { dialogs.showRigAnimations(editor.characterRootOf(l)) }
         actions += "✏️  Renommer" to { showRenameLayer(i) }
         actions += "🌓  Opacité (${(l.opacity * 100).roundToInt()} %)" to { showLayerOpacity(i) }
         if (l.type != LayerType.CAMERA) actions += (if (l.guide) "📄  Papier calque : non exporté ✓ (rendre exportable)" else "📄  Papier calque (visible ici, jamais exporté)") to {
@@ -1441,7 +1455,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         }
         try {
             @Suppress("DEPRECATION")
-            startActivityForResult(Intent.createChooser(i, if (req == REQ_TRACE) "Choisir l'image à calquer" else "Choisir une image"), req)
+            startActivityForResult(Intent.createChooser(i, when (req) { REQ_TRACE -> "Choisir l'image à calquer"; REQ_RIG -> "Choisir l'image du personnage"; else -> "Choisir une image" }), req)
         } catch (e: ActivityNotFoundException) {
             toast("Aucune application de galerie disponible")
         }
@@ -1516,6 +1530,19 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                     val bmp = decodeSampled(uri, 2048)
                     val enc = ProjectIO.encodeBitmap(bmp)
                     runOnUiThread { dialogs.autoTrace(bmp, enc, null) { startTracing(bmp, enc) } }
+                } catch (e: Exception) {
+                    runOnUiThread { alert("Import impossible", e.message ?: e.toString()) }
+                }
+            }.start()
+            return
+        }
+        if (requestCode == REQ_RIG && resultCode == RESULT_OK && uri != null) {
+            toast("Lecture de l'image…")
+            Thread {
+                try {
+                    val bmp = decodeSampled(uri, 2048)
+                    val enc = ProjectIO.encodeBitmap(bmp)
+                    runOnUiThread { dialogs.autoRig(bmp, enc) }
                 } catch (e: Exception) {
                     runOnUiThread { alert("Import impossible", e.message ?: e.toString()) }
                 }
@@ -2077,6 +2104,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         private const val REQ_REFERENCE = 43
         private const val REQ_GRAIN = 44
         private const val REQ_TRACE = 46
+        private const val REQ_RIG = 47
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val BG = Theme.BG

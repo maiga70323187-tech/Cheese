@@ -39,9 +39,10 @@ object Puppet {
         Stroke(ShapeKind.ELLIPSE, floatArrayOf(cx - rx, cy - ry, cx + rx, cy + ry), null, line, w, fill)
 
     /** Bouches de lip-sync (A–X), à redessiner. */
-    private fun mouths(cx: Float, cy: Float, s: Float): List<Drawing> {
+    internal fun mouths(cx: Float, cy: Float, s: Float, ink: Int = INK, lw: Float = 3f): List<Drawing> {
         val red = 0xFF8E2A2A.toInt()
-        fun line(w: Float) = Stroke(ShapeKind.LINE, floatArrayOf(cx - w, cy, cx + w, cy), null, INK, 3f)
+        fun line(w: Float) = Stroke(ShapeKind.LINE, floatArrayOf(cx - w, cy, cx + w, cy), null, ink, lw)
+        fun ellipse(cx: Float, cy: Float, rx: Float, ry: Float, fill: Int?) = Puppet.ellipse(cx, cy, rx, ry, fill, ink, lw)
         return listOf(
             Drawing("A", mutableListOf(line(s * 0.35f))),
             Drawing("B", mutableListOf(ellipse(cx, cy, s * 0.4f, s * 0.1f, Color.WHITE))),
@@ -50,7 +51,7 @@ object Puppet {
             Drawing("E", mutableListOf(ellipse(cx, cy, s * 0.25f, s * 0.28f, red))),
             Drawing("F", mutableListOf(ellipse(cx, cy, s * 0.15f, s * 0.15f, red))),
             Drawing("G", mutableListOf(ellipse(cx, cy, s * 0.38f, s * 0.12f, Color.WHITE), line(s * 0.38f))),
-            Drawing("X", mutableListOf(Stroke(ShapeKind.FREEHAND, floatArrayOf(cx - s * 0.3f, cy, cx, cy + s * 0.08f, cx + s * 0.3f, cy), null, INK, 3f))),
+            Drawing("X", mutableListOf(Stroke(ShapeKind.FREEHAND, floatArrayOf(cx - s * 0.3f, cy, cx, cy + s * 0.08f, cx + s * 0.3f, cy), null, ink, lw))),
         )
     }
 

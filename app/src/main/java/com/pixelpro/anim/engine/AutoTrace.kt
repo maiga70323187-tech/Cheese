@@ -43,9 +43,9 @@ object AutoTrace {
         val removeBackground: Boolean = true,
     )
 
-    private class Preset(val res: Int, val k: Int, val minArea: Int, val eps: Float, val minLen: Float, val contrast: Float)
+    class Preset(val res: Int, val k: Int, val minArea: Int, val eps: Float, val minLen: Float, val contrast: Float)
 
-    private fun preset(d: Int) = when (d) {
+    fun preset(d: Int) = when (d) {
         0 -> Preset(520, 6, 40, 1.2f, 12f, 46f)
         2 -> Preset(1300, 16, 16, 0.8f, 6f, 24f)
         else -> Preset(900, 10, 28, 1.0f, 9f, 32f)
@@ -223,30 +223,58 @@ object AutoTrace {
 
     // ------------------------------------------------------------------ Aplats
 
-    private fun fills(a: Analysis, pr: Preset, s: Float, dst: RectF): List<Stroke> {
+    /** Aplats vectoriels, une zone par couleur ; `mask` limite aux pixels d'une partie (rig automatique). */
+    fun fills(a: Analysis, pr: Preset, s: Float, dst: RectF, mask: BooleanArray? = null): List<Stroke> {
         val w = a.w; val h = a.h
         val count = IntArray(a.palette.size)
-        for (v in a.labels) if (v >= 0) count[v]++
-        val notBg = BooleanArray(w * h) { a.labels[it] >= 0 }
+        for (i in a.labels.indices) { val v = a.labels[i]; if (v >= 0 && (mask == null || mask[i])) count[v]++ }
+        val notBg = BooleanArray(w * h) { a.labels[it] >= 0 && (mask == null || mask[it]) }
         val out = ArrayList<Stroke>()
         // Grandes zones d'abord, détails par-dessus ; dilatation d'un pixel : pas de liseré entre deux couleurs
         for (l in count.indices.sortedByDescending { count[it] }) {
             if (count[l] == 0) continue
-            val m = BooleanArray(w * h) { a.labels[it] == l }
+            val m = BooleanArray(w * h) { a.labels[it] == l && notBg[it] }
             val d = RegionFill.dilate(m, w, h, 1)
             for (i in d.indices) if (!notBg[i]) d[i] = false
-            val pts = ArrayList<Float>()
-            for (loop in RegionFill.trace(d, w, h)) {
-                var q = RegionFill.simplify(loop, pr.eps)
-                if (q.size < 6) continue
-                q = chaikin(q, closed = true, it = 3)
-                if (pts.isNotEmpty()) { pts.add(Float.NaN); pts.add(Float.NaN) }
-                var i = 0
-                while (i + 1 < q.size) { pts.add((q[i] + 0.5f) / s + dst.left); pts.add((q[i + 1] + 0.5f) / s + dst.top); i += 2 }
-            }
-            if (pts.size >= 6) out += Stroke(ShapeKind.REGION, pts.toFloatArray(), null, 0, 0f, a.palette[l] or (0xFF shl 24), art = Art.COLOUR)
+            val pts = maskToRegionPoints(d, w, h, pr.eps, s, dst) ?: continue
+            out += Stroke(ShapeKind.REGION, pts, null, 0, 0f, a.palette[l] or (0xFF shl 24), art = Art.COLOUR)
         }
         return out
+    }
+
+    /** Contours d'un masque → points de zone (REGION) lissés, en coordonnées de scène ; null si vide. */
+    fun maskToRegionPoints(m: BooleanArray, w: Int, h: Int, eps: Float, s: Float, dst: RectF, relaxIt: Int = 3): FloatArray? {
+        val pts = ArrayList<Float>()
+        for (loop in RegionFill.trace(m, w, h)) {
+            if (loop.size < 8) continue
+            // Lissage laplacien (efface l'escalier des pixels), puis simplification et arrondi des coins
+            var q = relax(loop, closed = true, it = relaxIt)
+            q = RegionFill.simplify(q, eps * 0.6f)
+            if (q.size < 6) continue
+            q = chaikin(q, closed = true, it = 2)
+            if (pts.isNotEmpty()) { pts.add(Float.NaN); pts.add(Float.NaN) }
+            var i = 0
+            while (i + 1 < q.size) { pts.add((q[i] + 0.5f) / s + dst.left); pts.add((q[i + 1] + 0.5f) / s + dst.top); i += 2 }
+        }
+        return if (pts.size >= 6) pts.toFloatArray() else null
+    }
+
+    /** Lissage laplacien (moyenne pondérée des voisins) ; une polyligne ouverte garde ses bouts. */
+    fun relax(p: FloatArray, closed: Boolean, it: Int): FloatArray {
+        val n = p.size / 2
+        if (n < 3) return p
+        var cur = p.copyOf()
+        repeat(it) {
+            val nx = cur.copyOf()
+            for (i in 0 until n) {
+                if (!closed && (i == 0 || i == n - 1)) continue
+                val a = (i - 1 + n) % n; val b = (i + 1) % n
+                nx[2 * i] = (cur[2 * a] + 2 * cur[2 * i] + cur[2 * b]) / 4f
+                nx[2 * i + 1] = (cur[2 * a + 1] + 2 * cur[2 * i + 1] + cur[2 * b + 1]) / 4f
+            }
+            cur = nx
+        }
+        return cur
     }
 
     // ------------------------------------------------------------------ Détails fins (bouche, nez, plis)
@@ -256,6 +284,12 @@ object AutoTrace {
      * que la réduction des couleurs ferait disparaître. Rendus en zone de la couleur du trait.
      */
     private fun ink(a: Analysis, pr: Preset, s: Float, dst: RectF, st: Settings): Stroke? {
+        val pts = maskToRegionPoints(inkMask(a, pr), a.w, a.h, pr.eps * 0.7f, s, dst, relaxIt = 1) ?: return null
+        return Stroke(ShapeKind.REGION, pts, null, 0, 0f, st.lineColor)
+    }
+
+    /** Masque des traits fins (bouche, nez, plis) : plus sombres que leur voisinage, loin des contours de couleurs. */
+    fun inkMask(a: Analysis, pr: Preset): BooleanArray {
         val w = a.w; val h = a.h
         val r = max(2, max(w, h) / 160)
         // Moyenne locale par image intégrale
@@ -283,18 +317,7 @@ object AutoTrace {
         val excl = RegionFill.dilate(band, w, h, max(2, max(w, h) / 260))
         for (i in m.indices) if (excl[i]) m[i] = false
         // Garder les traits : taches assez grandes, mais fines (pas les grandes zones sombres)
-        val keep = thinComponents(m, w, h, pr.minArea / 2, r)
-        val pts = ArrayList<Float>()
-        for (loop in RegionFill.trace(keep, w, h)) {
-            var q = RegionFill.simplify(loop, pr.eps * 0.7f)
-            if (q.size < 6) continue
-            q = chaikin(q, closed = true, it = 2)
-            if (pts.isNotEmpty()) { pts.add(Float.NaN); pts.add(Float.NaN) }
-            var i = 0
-            while (i + 1 < q.size) { pts.add((q[i] + 0.5f) / s + dst.left); pts.add((q[i + 1] + 0.5f) / s + dst.top); i += 2 }
-        }
-        if (pts.size < 6) return null
-        return Stroke(ShapeKind.REGION, pts.toFloatArray(), null, 0, 0f, st.lineColor)
+        return thinComponents(m, w, h, pr.minArea / 2, r)
     }
 
     /** Composantes d'au moins `minArea` pixels et d'épaisseur moyenne ≤ `maxThick` (aire / longueur approchée). */
@@ -337,7 +360,25 @@ object AutoTrace {
 
     private const val R = 1; private const val D = 2; private const val L = 4; private const val U = 8
 
-    private fun lines(a: Analysis, pr: Preset, s: Float, dst: RectF, st: Settings): List<Stroke> {
+    private fun lines(a: Analysis, pr: Preset, s: Float, dst: RectF, st: Settings): List<Stroke> =
+        linePolys(a, pr).mapNotNull { (p, closed) -> polyStroke(p, closed, pr, s, dst, st) }
+
+    /** Contour (coordonnées de coins de pixels) → trait lissé en coordonnées de scène ; null s'il est trop court. */
+    fun polyStroke(p0: FloatArray, closed: Boolean, pr: Preset, s: Float, dst: RectF, st: Settings): Stroke? {
+        if (length(p0) < pr.minLen) return null
+        var p = relax(p0, closed, 4)
+        p = if (closed) RegionFill.simplify(p, pr.eps * 0.6f) else simplifyOpen(p, pr.eps * 0.6f)
+        if (p.size < 4) return null
+        p = chaikin(p, closed, 2)
+        val q = FloatArray(p.size + if (closed) 2 else 0)
+        var i = 0
+        while (i + 1 < p.size) { q[i] = p[i] / s + dst.left; q[i + 1] = p[i + 1] / s + dst.top; i += 2 }
+        if (closed) { q[p.size] = q[0]; q[p.size + 1] = q[1] }
+        return Stroke(ShapeKind.FREEHAND, q, null, st.lineColor, st.lineWidth)
+    }
+
+    /** Frontières entre couleurs assez différentes, chaînées en polylignes (coordonnées de coins de pixels). */
+    fun linePolys(a: Analysis, pr: Preset): List<Pair<FloatArray, Boolean>> {
         val w = a.w; val h = a.h
         val cw = w + 1
         val edges = ByteArray(cw * (h + 1))
@@ -383,22 +424,10 @@ object AutoTrace {
                 polys += walk(i, Integer.lowestOneBit(e))
             }
         }
-        val out = ArrayList<Stroke>()
-        for ((p0, closed) in polys) {
-            if (length(p0) < pr.minLen) continue
-            var p = if (closed) RegionFill.simplify(p0, pr.eps) else simplifyOpen(p0, pr.eps)
-            if (p.size < 4) continue
-            p = chaikin(p, closed, 3)
-            val q = FloatArray(p.size + if (closed) 2 else 0)
-            var i = 0
-            while (i + 1 < p.size) { q[i] = p[i] / s + dst.left; q[i + 1] = p[i + 1] / s + dst.top; i += 2 }
-            if (closed) { q[p.size] = q[0]; q[p.size + 1] = q[1] }
-            out += Stroke(ShapeKind.FREEHAND, q, null, st.lineColor, st.lineWidth)
-        }
-        return out
+        return polys
     }
 
-    private fun length(p: FloatArray): Float {
+    fun length(p: FloatArray): Float {
         var l = 0f
         var i = 2
         while (i + 1 < p.size) { l += hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]); i += 2 }

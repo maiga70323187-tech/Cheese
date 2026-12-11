@@ -50,6 +50,8 @@ interface DialogHost {
     val editor: Editor
     fun toast(msg: String)
     fun refreshUi()
+    /** Lance la lecture depuis l'image courante. */
+    fun play() {}
 }
 
 /** Dialogues des fonctions avancées (lots 2 et 3 du cahier des charges). */
@@ -920,6 +922,110 @@ class EditorDialogs(private val h: DialogHost) {
                 }.start()
             }
             .setNegativeButton("Annuler", null).show()
+    }
+
+    // ------------------------------------------------------------------ Rig automatique
+
+    /** Personnage animable depuis une image : découpage, articulations, yeux, bouche — tout automatique. */
+    fun autoRig(bmp: android.graphics.Bitmap, enc: String?, existing: Layer? = null) {
+        var detail = 1
+        var width = 3
+        val (scroll, b) = box()
+        b.addView(note("L'application découpe votre personnage en membres articulés (tête, cou, torse, bassin, bras, avant-bras, mains, " +
+            "cuisses, jambes, pieds), place les articulations au bon endroit, ajoute des yeux qui clignent et une bouche qui parle. " +
+            "Vous n'avez rien à régler."))
+        b.addView(label("Pour un bon résultat"))
+        b.addView(note("• Personnage entier, debout, de face (ou de trois-quarts)\n• Bras un peu écartés du corps\n• Fond clair et uni (blanc idéalement)"))
+        val name = EditText(a).apply { setSingleLine(); setText("Personnage"); hint = "Nom du personnage" }
+        b.addView(label("Nom")); b.addView(name)
+        b.addView(label("Niveau de détail"))
+        b.addView(radios(listOf(0, 1, 2), 1, { listOf("Simple", "Normal", "Fin")[it] }, horizontal = true) { detail = it })
+        b.addView(slider("Épaisseur des contours", 1, 12, width) { width = it })
+        val keep = CheckBox(a).apply { text = "Garder l'image d'origine dessous (estompée, masquée, jamais exportée)"; isChecked = true }
+        b.addView(keep)
+        AlertDialog.Builder(a).setTitle("🧍 Personnage animable (rig automatique)").setView(scroll)
+            .setPositiveButton("Créer mon personnage") { _, _ ->
+                h.toast("Création du personnage… (quelques secondes)")
+                val p = e.project
+                val opt = com.pixelpro.anim.engine.AutoRig.Options(detail, width.toFloat())
+                val nm = name.text.toString().trim().ifEmpty { "Personnage" }
+                val keepModel = keep.isChecked
+                val data = enc ?: existing?.imageData
+                Thread {
+                    val res = runCatching { com.pixelpro.anim.engine.AutoRig.build(bmp, p.width, p.height, opt, nm) }.getOrNull()
+                    a.runOnUiThread {
+                        if (res == null) {
+                            AlertDialog.Builder(a).setTitle("Personnage non reconnu")
+                                .setMessage("Je n'ai pas réussi à séparer le personnage du fond.\n\nEssayez avec une image où le personnage est entier, " +
+                                    "debout, sur un fond clair et uni (blanc), bras un peu écartés.")
+                                .setPositiveButton("OK", null).show()
+                            return@runOnUiThread
+                        }
+                        if (existing != null) { existing.visible = false; existing.guide = true; existing.locked = true }
+                        e.addRig(res, bmp, data, keepModel)
+                        showRigReady(res)
+                    }
+                }.start()
+            }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    /** Écran « Votre personnage est prêt » : ce qui a été trouvé et comment l'animer. */
+    fun showRigReady(res: com.pixelpro.anim.engine.AutoRig.Result) {
+        val msg = StringBuilder()
+        msg.append("Trouvé : ").append(res.found.joinToString(", ")).append(".\n")
+        for (n in res.notes) msg.append("\n⚠ ").append(n)
+        msg.append("\n\nPour le faire bouger, deux façons :\n\n")
+        msg.append("1. Animation toute faite : saluer, marcher, sauter, cligner des yeux, parler, danser…\n\n")
+        msg.append("2. À la main (mode « Poser », déjà activé) : touchez un bras, une jambe ou la tête et glissez — le membre " +
+            "pivote autour de son articulation (points bleus) et la clé est posée. Changez d'image dans la timeline, " +
+            "posez une autre attitude : l'application calcule les images entre les deux.\n\n")
+        msg.append("Pour déplacer tout le personnage : outil Transfo. › « Déplacer », calque « ${res.root.name} ».")
+        AlertDialog.Builder(a).setTitle("✅ Votre personnage est prêt")
+            .setMessage(msg.toString())
+            .setPositiveButton("Animations toutes faites…") { _, _ -> showRigAnimations(res.root) }
+            .setNeutralButton("Exemple : il salue") { _, _ ->
+                val anims = listOf(com.pixelpro.anim.engine.RigAnimations.Anim.WAVE, com.pixelpro.anim.engine.RigAnimations.Anim.BLINK,
+                    com.pixelpro.anim.engine.RigAnimations.Anim.TALK)
+                val members = com.pixelpro.anim.engine.RigAnimations.members(e.project, res.root)
+                val ok = com.pixelpro.anim.engine.RigAnimations.available(members)
+                e.applyRigAnimations(res.root, anims.filter { it in ok })
+                h.toast("Animation posée : lecture…")
+                h.play()
+            }
+            .setNegativeButton("Je le pose moi-même", null).show()
+    }
+
+    /** Animations prêtes à l'emploi pour le personnage (cocher une ou plusieurs : elles se jouent ensemble). */
+    fun showRigAnimations(root0: Layer? = null) {
+        val roots = e.characterRoots()
+        val root = root0 ?: roots.firstOrNull()
+        val members = com.pixelpro.anim.engine.RigAnimations.members(e.project, root)
+        val list = com.pixelpro.anim.engine.RigAnimations.available(members)
+        if (list.isEmpty() || members.none { it.name == "Torse" || it.name == "Tête" }) {
+            AlertDialog.Builder(a).setTitle("Animations toutes faites")
+                .setMessage("Aucun personnage animable dans ce projet.\n\nCréez-en un : Menu ⋮ › « Personnage animable depuis une image ».")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        val checked = BooleanArray(list.size)
+        val names = list.map { "${it.icon}  ${it.label} — ${it.hint}" }.toTypedArray()
+        val who = if (root != null) " · ${root.name.removePrefix("🧍 ")}" else ""
+        AlertDialog.Builder(a).setTitle("🎬 Animations toutes faites$who")
+            .setMultiChoiceItems(names, checked) { _, i, v -> checked[i] = v }
+            .setPositiveButton("Appliquer") { _, _ ->
+                val sel = list.filterIndexed { i, _ -> checked[i] }
+                if (sel.isEmpty()) { h.toast("Cochez au moins une animation (plusieurs se combinent : saluer + parler + cligner…)"); return@setPositiveButton }
+                val start = e.frame
+                val end = e.applyRigAnimations(root, sel)
+                h.toast("Animation posée des images ${start + 1} à ${end + 1} : lecture…")
+                h.play()
+            }
+            .setNeutralButton("Remettre au repos") { _, _ ->
+                e.resetRig(root)
+                h.toast("Personnage remis au repos (clés supprimées) — annulable")
+            }
+            .setNegativeButton("Fermer", null).show()
     }
 
     // ------------------------------------------------------------------ Son

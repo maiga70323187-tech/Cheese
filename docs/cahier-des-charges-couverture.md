@@ -1,4 +1,4 @@
-# Couverture du cahier des charges (version 3.2.0)
+# Couverture du cahier des charges (version 3.3.0)
 
 **Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
 **Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
@@ -12,7 +12,7 @@
 ## Synthèse
 
 - **Couvert** : les 10 grandes capacités sauf deux (compositing nodal complet, 3D), sous une forme adaptée au téléphone.
-- **Tests** : 96 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
+- **Tests** : 104 tests automatiques. Ils couvrent le modèle, le rendu, le calque automatique, le rig automatique et les animations toutes faites, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
 - **À valider sur appareil réel** : l'export MP4, l'intégration du son dans le MP4 et la lecture du son. Ils reposent sur les encodeurs matériels.
 
 ## I. Les dix grandes capacités
@@ -281,4 +281,16 @@ Fonctions repérées dans un tutoriel vidéo sur le montage d'un personnage déc
 | Crayon pixel | ✅ | Points calés au centre des pixels, tracé de Bresenham, carrés nets sans anticrénelage |
 | Gomme au pixel près | ✅ | Taille 1, trace continue ; carré exact avec le crayon pixel, pixels isolés conservés |
 | Papier calque | ✅ | Import dédié : modèle estompé, verrouillé, jamais exporté ; calque d'encrage créé au-dessus |
-| Calque automatique (vectorisation) | 🆕 3.2 ✅ | Couleurs et contours, trait seul, aplats seuls ou traits sombres ; fond uni retiré ; résultat déterministe. Les dégradés et ombres douces deviennent des aplats en paliers. |
+| Calque automatique (vectorisation) | 3.2 ✅ | Couleurs et contours, trait seul, aplats seuls ou traits sombres ; fond uni retiré ; résultat déterministe ; contours lissés (3.3). Les dégradés et ombres douces deviennent des aplats en paliers. |
+
+## Rig automatique (v3.3)
+
+| Fonction | État | Réalisation |
+|---|---|---|
+| Détection du corps depuis une image | 🆕 ✅ | Tête, cou, torse, bassin ; bras (bras, avant-bras, main) par distance le long du membre ; jambes (cuisse, jambe, pied) sous l'entrejambe ; repli raisonné si les jambes sont collées |
+| Hiérarchie, pivots, limites | 🆕 ✅ | Racine sous les pieds, pivots aux articulations, limites anatomiques par membre, ordre avant / arrière des calques |
+| Jointures sans trou | 🆕 ✅ | Chaque membre recouvre son parent autour de l'articulation, avec sa propre matière (pas de morceau d'une autre couleur) |
+| Yeux et bouche | 🆕 ✅ | Yeux repérés (blancs ou points), dessin « fermés » ; tableau de 8 bouches masquant la bouche d'origine |
+| Animations toutes faites | 🆕 ✅ | 9 animations combinables, clés relatives à la pose de départ, dans les limites anatomiques |
+| Mode Poser | 🆕 ✅ | Toucher un membre et glisser : rotation autour du pivot, bornée, clé automatique |
+| Personnage de profil, bras collés au corps, bras levés au-dessus de la tête | 🟡 | Non reconnus comme membres séparés : un message conseille une image de face, bras écartés |

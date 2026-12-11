@@ -47,6 +47,22 @@
 | Vue nodale, fonds colorés, groupes | Liste et propriétés des calques | Non repris : trop lourd sur téléphone |
 | Transformation statique | — | Non réalisé (contournement : clé sur toute la durée) |
 | Bouts de trait (crayon / pinceau) | — | Non réalisé |
+| Tout le montage ci-dessus, fait à la main pendant 76 min | **Rig automatique** depuis une seule image (menu ⋮ › « Personnage animable depuis une image ») : découpage, pivots, hiérarchie, pivot maître sous les pieds, recouvrement des jointures, clignement, tableau de bouches | Ajouté en 3.3 |
+| Poser le personnage | **Transfo. › Poser** : toucher un membre et glisser ; **animations toutes faites** | Ajouté en 3.3 |
+
+## Version 3.3 : le montage automatique
+
+La transcription du tutoriel a été relue pour automatiser chaque étape du montage. Un débutant n'a plus à les faire :
+
+| Étape du tutoriel | Ce que fait l'application toute seule |
+|---|---|
+| Découper le dessin en parties, cercle d'articulation | Découpage en 16 membres ; chaque membre recouvre son parent autour de l'articulation |
+| Placer un pivot au centre de chaque articulation | Pivots calculés aux épaules, coudes, poignets, hanches, genoux, chevilles, cou, taille |
+| Hiérarchie et pivot maître sous les pieds | Racine « 🧍 Nom » sous les pieds ; chaîne main → avant-bras → bras → torse → bassin |
+| Raccord des jointures | Recouvrement avec la matière du membre (manche, pantalon, peau) |
+| Clignement sur son propre calque | Calque « Yeux » : ouverts / fermés |
+| Tableau de bouches | Calque « Bouche » : 8 formes (A–X), la bouche d'origine est masquée quand il parle |
+| Animer | 9 animations toutes faites, ou mode Poser au doigt |
 
 ## Limites
 
@@ -54,4 +70,5 @@
 - Entre deux clés, la forme est interpolée de façon linéaire, sans courbe d'accélération propre au déformeur.
 - Le raccord automatique redessine la couleur du calque source sur le calque cible. Il suppose, comme dans le tutoriel, que la couleur est un aplat séparé du trait.
 - La synchronisation se fait par **nom de dessin** : les deux calques doivent employer les mêmes noms (A, E, O…).
+- Rig automatique : il faut un personnage entier, debout, de face ou de trois-quarts, sur fond uni, bras un peu écartés. De profil, bras collés au corps ou levés, les bras ne sont pas séparés (un message le signale). Sur une vue de trois-quarts, la bouche ajoutée peut tomber sur la joue : on peut la déplacer (Transfo. › Déplacer, calque « Bouche »).
 - Ce qui reste à vérifier sur un téléphone réel : la prise en main des poignées au doigt et la lisibilité de la pelure en contour.

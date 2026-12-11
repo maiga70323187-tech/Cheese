@@ -559,13 +559,15 @@ class HomeActivity : Activity() {
 
     companion object {
         const val WHATS_NEW =
-            "• Calque automatique : dans un projet, menu ⋮ (en haut à droite) › Importer › « Calquer une image (automatique) ». " +
-                "L'application redessine l'image toute seule en vectoriel (couleurs et contours, ou dessin au trait), prête à animer. " +
-                "Pour une image déjà importée : Calques › ⋮ du calque image › « Calque automatique ».\n\n" +
-                "• Pastille du zoom en haut à gauche de la feuille (ex. « 39 % ») : touchez-la pour 100 % (pixel pour pixel) jusqu'à 6 400 %. " +
-                "Ou pincez à deux doigts. Dès 800 %, la grille des pixels apparaît.\n\n" +
-                "• Crayon pixel : outil Pinceau, puis touchez « Pinceau lisse » dans la barre du bas › « Crayon pixel (net, au pixel près) ».\n\n" +
-                "• Gomme : taille 1 possible, sans trous ; avec le crayon pixel, elle efface un carré exact."
+            "• Personnage animable depuis une image (rig automatique) : dans un projet, menu ⋮ (en haut à droite) › " +
+                "« Personnage animable depuis une image ». Choisissez la photo de votre personnage (entier, debout, bras un peu écartés, fond uni) : " +
+                "l'application le découpe en membres articulés (tête, cou, torse, bassin, bras, avant-bras, mains, cuisses, jambes, pieds), " +
+                "place les articulations, ajoute des yeux qui clignent et une bouche qui parle. Rien à régler.\n\n" +
+                "• Animations toutes faites : saluer, marcher, sauter, respirer, cligner, hocher ou pencher la tête, parler, danser. " +
+                "Cochez-en plusieurs : elles se jouent ensemble.\n\n" +
+                "• Mode « Poser » (outil Transfo.) : touchez un bras, une jambe ou la tête et glissez, le membre pivote autour de son articulation, " +
+                "sans jamais se tordre à l'envers. La clé est posée toute seule.\n\n" +
+                "• Calque automatique plus propre : contours lissés, moins de marches d'escalier."
         private const val REQ_IMPORT = 51
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT

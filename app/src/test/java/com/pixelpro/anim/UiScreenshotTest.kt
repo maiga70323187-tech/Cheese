@@ -237,6 +237,29 @@ class UiScreenshotTest {
 
     @Test
     @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
+    fun v33Workflow() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        ShadowDialog.getLatestDialog()?.dismiss()
+        idle()
+        val e = a.editor
+        val cv = find(a.window.decorView, CanvasView::class.java)!!
+        cv.draw(Canvas(Bitmap.createBitmap(cv.width, cv.height, Bitmap.Config.ARGB_8888)))
+        val img = TestCharacters.front()
+        val res = com.pixelpro.anim.engine.AutoRig.build(img, e.project.width, e.project.height)!!
+        e.addRig(res, img, com.pixelpro.anim.model.ProjectIO.encodeBitmap(img), keepModel = false)
+        e.selectLayer(e.project.layers.indexOfFirst { it.name == "Avant-bras G" })
+        idle()
+        snapshot(a, "ui_v33_rig_pose.png")
+        e.setFrame(0)
+        e.applyRigAnimations(res.root, listOf(com.pixelpro.anim.engine.RigAnimations.Anim.WAVE,
+            com.pixelpro.anim.engine.RigAnimations.Anim.BLINK, com.pixelpro.anim.engine.RigAnimations.Anim.TALK))
+        e.setFrame(10)
+        idle()
+        snapshot(a, "ui_v33_rig_anim.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
     fun advancedWorkflow() {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         ShadowDialog.getLatestDialog()?.dismiss()

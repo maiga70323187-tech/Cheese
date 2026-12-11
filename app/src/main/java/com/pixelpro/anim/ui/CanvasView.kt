@@ -99,6 +99,11 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private var envIdx = -1
     /** Point du déformeur saisi (outil Transformer), ou -1. */
     private var defIdx = -1
+    /** Mode Poser : membre saisi, rotation de départ, angle précédent du doigt autour du pivot. */
+    private var poseLayer: Layer? = null
+    private var poseRot = 0f
+    private var poseLastA = 0f
+    private var poseFlip = 1f
     private var cutOnce = false
     private var speedP = 1f
     private var rawX = 0f
@@ -211,7 +216,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             else c.drawCircle(cursorX, cursorY, eraserRadiusLocal() * viewM.mapRadius(1f), cursorPaint)
         }
         if (editor.tool == Tool.CUTTER && cursorX >= 0f) c.drawCircle(cursorX, cursorY, 10f * density, cursorPaint)
-        if (editor.tool == Tool.TRANSFORM && layer != null) { drawMotionPath(c, layer); drawDeformer(c, layer); drawPivot(c, layer) }
+        if (editor.tool == Tool.TRANSFORM && editor.poseMode) drawJoints(c, layer)
+        else if (editor.tool == Tool.TRANSFORM && layer != null) { drawMotionPath(c, layer); drawDeformer(c, layer); drawPivot(c, layer) }
         if (editor.tool == Tool.BONE && layer != null) drawBones(c, layer)
         if (editor.tool == Tool.SELECT) drawSelection(c)
         if (editor.tool == Tool.POLYLINE && poly.size >= 2) drawPolyHint(c)
@@ -348,6 +354,84 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         c.drawCircle(pt[0], pt[1], r, pivotPaint)
         c.drawLine(pt[0] - r * 1.8f, pt[1], pt[0] + r * 1.8f, pt[1], pivotPaint)
         c.drawLine(pt[0], pt[1] - r * 1.8f, pt[0], pt[1] + r * 1.8f, pivotPaint)
+    }
+
+    /** Mode Poser : articulations du personnage (point plein = membre saisi / sélectionné). */
+    private fun drawJoints(c: Canvas, cur: Layer?) {
+        val p = editor.project
+        val root = editor.characterRootOf(cur) ?: p.layers.firstOrNull { it.characterRoot }
+        val r = 5 * density
+        for (l in p.layers) {
+            if (!isPosable(l)) continue
+            if (root != null && !p.isDescendant(l, root)) continue
+            val pt = pivotOf(l)
+            parentToView(l, tmpM).mapPoints(pt)
+            pivotPaint.color = if (l === cur) ACCENT else 0xFF4FC3F7.toInt()
+            c.drawCircle(pt[0], pt[1], if (l === cur) r * 1.6f else r, pivotPaint)
+        }
+    }
+
+    private fun isPosable(l: Layer) = l.visible && !l.locked && !l.guide && !l.characterRoot && l.type == LayerType.VECTOR &&
+        l.pivotX != null && l.parentId != null && l.name != "Yeux" && l.name != "Bouche"
+
+    /** Membre du personnage sous le doigt (le plus en avant), en mode Poser. */
+    private fun partAt(x: Float, y: Float): Layer? {
+        val p = editor.project
+        val m = Matrix(); val inv = Matrix()
+        // 1er passage : le membre exactement sous le doigt ; 2e passage : avec une marge (membres fins)
+        for (tol in floatArrayOf(0f, 6f * density)) for (l in p.layers.asReversed()) {
+            if (!l.visible || l.guide || l.type != LayerType.VECTOR) continue
+            val d = p.drawingFor(l, editor.frame) ?: continue
+            if (d.strokes.isEmpty()) continue
+            p.layerMatrix(l, editor.frame, m); m.postConcat(viewM)
+            if (!m.invert(inv)) continue
+            val pt = floatArrayOf(x, y); inv.mapPoints(pt)
+            val hit = if (tol == 0f) d.strokes.any { it.containsPoint(pt[0], pt[1]) }
+            else d.strokes.any { it.hitTest(pt[0], pt[1], inv.mapRadius(tol)) }
+            if (!hit) continue
+            // Yeux, bouche… : on pose la tête qui les porte
+            var c: Layer? = l; var guard = 0
+            while (c != null && !isPosable(c) && guard++ < 8) c = p.layerById(c.parentId)
+            if (c != null && isPosable(c)) return c
+        }
+        return null
+    }
+
+    private fun angleAt(l: Layer, x: Float, y: Float): Float {
+        val pt = pivotOf(l)
+        parentToView(l, tmpM).mapPoints(pt)
+        return Math.toDegrees(kotlin.math.atan2((y - pt[1]).toDouble(), (x - pt[0]).toDouble())).toFloat()
+    }
+
+    private fun poseDown(x: Float, y: Float) {
+        val l = partAt(x, y)
+        if (l == null) {
+            host?.toast("Touchez un membre du personnage (bras, jambe, tête…) puis glissez pour le faire pivoter")
+            mode = Mode.IGNORE; return
+        }
+        editor.checkpoint()
+        val i = editor.project.layers.indexOf(l)
+        if (i >= 0) editor.selectLayer(i)
+        poseLayer = l
+        poseRot = l.transformAt(editor.frame).rotation
+        poseLastA = angleAt(l, x, y)
+        // Vue ou parent en miroir : le sens de rotation s'inverse
+        val v = FloatArray(9); parentToView(l, tmpM).getValues(v)
+        poseFlip = if (v[Matrix.MSCALE_X] * v[Matrix.MSCALE_Y] - v[Matrix.MSKEW_X] * v[Matrix.MSKEW_Y] < 0) -1f else 1f
+    }
+
+    private fun poseMove(x: Float, y: Float) {
+        val l = poseLayer ?: return
+        val a = angleAt(l, x, y)
+        var d = a - poseLastA
+        while (d > 180f) d -= 360f
+        while (d < -180f) d += 360f
+        poseLastA = a
+        poseRot += d * poseFlip
+        // Limites anatomiques : la rotation reste bornée, le doigt peut continuer sans « sauter »
+        val lo = l.rotMin; val hi = l.rotMax
+        if (lo != null && hi != null) poseRot = poseRot.coerceIn(lo, hi)
+        editor.poseRotate(l, poseRot)
     }
 
     /** Trajectoire du pivot du calque sur toute la durée (trajectoire de mouvement). */
@@ -872,6 +956,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         val pr = if (pr0 == 1f && editor.speedPressure && editor.tool == Tool.BRUSH) speedP else pr0
         when (val t = editor.tool) {
             Tool.TRANSFORM -> {
+                if (editor.poseMode) { poseDown(x, y); return }
                 if (l.locked) { host?.toast("Calque verrouillé 🔒"); mode = Mode.IGNORE; return }
                 editor.checkpoint()
                 defIdx = if (editor.pivotMode) -1 else deformerHandleAt(l, x, y)
@@ -984,6 +1069,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             Tool.SELECT -> selectMove(x, y)
             Tool.BONE -> editor.layer?.let { boneMove(it, x, y) }
             Tool.TRANSFORM -> {
+                if (editor.poseMode) { poseMove(x, y); return }
                 val l = editor.layer ?: return
                 if (defIdx >= 0) { val lp = localPoint(x, y); editor.moveDeformerPoint(defIdx, lp[0], lp[1]); return }
                 if (editor.pivotMode) { setPivotAt(l, x, y); return }
@@ -1034,7 +1120,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             }
             Tool.SELECT -> selectUp(x, y)
             Tool.BONE -> boneUp()
-            Tool.TRANSFORM -> { baseT = null; defIdx = -1 }
+            Tool.TRANSFORM -> { baseT = null; defIdx = -1; poseLayer = null }
             Tool.ERASER -> { cursorX = -1f; finishErase() }
             Tool.CUTTER -> cursorX = -1f
         }

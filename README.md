@@ -10,9 +10,24 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-3.2.0.apk`](dist/PixelProAnim-3.2.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-3.3.0.apk`](dist/PixelProAnim-3.3.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
+
+## Nouveautés v3.3.0
+
+| Fonction | Où la trouver |
+|---|---|
+| **Personnage animable depuis une image** (rig automatique) | Menu ⋮ › « Personnage animable depuis une image », ou Calques › ⋮ d'un calque image › « Personnage animable ». À partir d'une seule image, l'application découpe le personnage en 16 membres (tête, cou, torse, bassin, bras, avant-bras, mains, cuisses, jambes, pieds), place les pivots aux articulations, construit la hiérarchie (main → avant-bras → bras → torse → bassin → racine sous les pieds), applique les limites anatomiques et recouvre chaque jointure (pas de trou quand un membre pivote). Elle ajoute un calque **Yeux** (ouverts / fermés) et un calque **Bouche** (8 formes A–X pour parler). L'image d'origine reste dessous en papier calque, masquée, jamais exportée |
+| **Animations toutes faites** | Menu ⋮ › « Animations toutes faites », ou Transfo. › « Animations… » : saluer, marcher sur place, sauter, respirer, cligner des yeux, hocher la tête, pencher la tête, parler, danser. Plusieurs se combinent (saluer + parler + cligner). « Remettre au repos » efface les clés du personnage |
+| **Mode « Poser »** | Outil Transfo. › « Poser » (activé d'office après le rig) : toucher un membre et glisser le fait pivoter autour de son articulation (points bleus), dans ses limites anatomiques ; la clé est posée sur l'image courante |
+| **Calque automatique plus propre** | Contours lissés (lissage laplacien puis arrondi), moins de points, détails fins conservés |
+
+Conseils pour l'image : personnage entier, debout, de face ou de trois-quarts, bras un peu écartés du corps, fond clair et uni.
+
+| Mode Poser (articulations) | Saluer + parler + cligner |
+|---|---|
+| <img src="docs/captures/ui_v33_rig_pose.png" width="220"> | <img src="docs/captures/ui_v33_rig_anim.png" width="220"> |
 
 ## Nouveautés v3.2.0
 
@@ -118,7 +133,7 @@ Direction artistique « carnet à feuilleter », pensée pour le téléphone et 
 - le mode **pro** (feuille d'exposition des calques, clés, sons) reste à un geste : bouton Calques ;
 - **accueil** : cartes de projets avec badges durée / cadence, barre du bas avec grand bouton « + ».
 
-## Fonctions (v3.2.0)
+## Fonctions (v3.3.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :
