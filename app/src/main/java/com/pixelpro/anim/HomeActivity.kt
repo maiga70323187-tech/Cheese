@@ -559,7 +559,10 @@ class HomeActivity : Activity() {
 
     companion object {
         const val WHATS_NEW =
-            "• Personnage animable depuis une image (rig automatique) : dans un projet, menu ⋮ (en haut à droite) › " +
+            "• Gomme couleur : outil Gomme, puis « Gomme couleur » dans la barre du bas. Touchez une couleur : tous les pixels de cette couleur " +
+                "sont effacés, dans toute l'image ou seulement dans la zone touchée. Réglez la « Tolérance » pour effacer aussi les nuances proches " +
+                "(utile pour retirer un fond de photo). Marche sur une image importée et sur un dessin. Annulable.\n\n" +
+                "• Personnage animable depuis une image (rig automatique) : dans un projet, menu ⋮ (en haut à droite) › " +
                 "« Personnage animable depuis une image ». Choisissez la photo de votre personnage (entier, debout, bras un peu écartés, fond uni) : " +
                 "l'application le découpe en membres articulés (tête, cou, torse, bassin, bras, avant-bras, mains, cuisses, jambes, pieds), " +
                 "place les articulations, ajoute des yeux qui clignent et une bouche qui parle. Rien à régler.\n\n" +

@@ -10,9 +10,17 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-3.3.0.apk`](dist/PixelProAnim-3.3.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-3.4.0.apk`](dist/PixelProAnim-3.4.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
+
+## Nouveautés v3.4.0
+
+| Fonction | Où la trouver |
+|---|---|
+| **Gomme couleur** | Outil Gomme › « Gomme couleur » : toucher une couleur efface **tous les pixels de cette couleur**. « Toute l'image » ou « Zone touchée » (seulement la zone de cette couleur sous le doigt). « Tolérance » (0 = couleur exacte ; 30 à 60 conseillé pour une photo ou un JPEG) : les nuances proches partent aussi, les bords sont adoucis (pas de liseré). « Effacer la couleur active » retire la couleur du pinceau dans tout le calque. Sur une **image importée** : les pixels deviennent transparents (conservé à l'enregistrement). Sur un **dessin** : les aplats et traits de cette couleur sont retirés. Annulable |
+
+<img src="docs/captures/ui_v34_color_eraser.png" width="220">
 
 ## Nouveautés v3.3.0
 
@@ -133,7 +141,7 @@ Direction artistique « carnet à feuilleter », pensée pour le téléphone et 
 - le mode **pro** (feuille d'exposition des calques, clés, sons) reste à un geste : bouton Calques ;
 - **accueil** : cartes de projets avec badges durée / cadence, barre du bas avec grand bouton « + ».
 
-## Fonctions (v3.3.0)
+## Fonctions (v3.4.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :

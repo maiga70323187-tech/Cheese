@@ -88,6 +88,12 @@ class Editor(initial: Project) {
     var boneAdjust = false
     /** Gomme : false = précise (efface seulement sous la gomme), true = élément entier. */
     var eraserWhole = false
+    /** Gomme couleur : toucher une couleur efface tous ses pixels (image) ou ses aplats / traits (dessin). */
+    var eraserColor = false
+    /** Gomme couleur : tolérance (0 = couleur exacte … 255 = tout). */
+    var colorTolerance = 32
+    /** Gomme couleur : true = dans toute l'image, false = seulement la zone touchée. */
+    var colorEverywhere = true
     /** Couche d'art des nouveaux traits (voir Art). */
     var currentArt = com.pixelpro.anim.model.Art.LINE
     var pointEdit = false
@@ -1098,6 +1104,71 @@ class Editor(initial: Project) {
         clearSelection()
         notifyChanged()
         return l
+    }
+
+    // ---------- Gomme couleur ----------
+
+    private fun hex(c: Int) = String.format("#%06X", c and 0xFFFFFF)
+
+    /**
+     * Gomme couleur au point (lx, ly) en coordonnées du calque courant : prend la couleur touchée
+     * et l'efface (toute l'image ou zone touchée). @return message pour l'utilisateur.
+     */
+    fun eraseColorAt(lx: Float, ly: Float, r: Float): String {
+        val l = layer ?: return "Choisissez un calque"
+        if (l.locked) return "Calque verrouillé 🔒 (appui long sur son nom pour le déverrouiller)"
+        if (!l.visible) return "Calque masqué : réaffichez-le"
+        when (l.type) {
+            LayerType.IMAGE -> {
+                val bmp = l.image ?: return "Ce calque n'a pas d'image"
+                val rect = com.pixelpro.anim.engine.Renderer().layerImageRect(l, bmp, project, RectF())
+                val x = ((lx - rect.left) / rect.width() * bmp.width).toInt()
+                val y = ((ly - rect.top) / rect.height() * bmp.height).toInt()
+                val c = com.pixelpro.anim.engine.ColorEraser.colorAt(bmp, x, y) ?: return "Touchez une partie colorée de l'image"
+                return eraseImageColor(l, c, x, y)
+            }
+            LayerType.VECTOR -> {
+                val d = project.drawingFor(l, frame) ?: return "Rien à effacer sur cette image"
+                val c = com.pixelpro.anim.engine.ColorEraser.colorAt(d.strokes, lx, ly, r) ?: return "Touchez un trait ou une zone colorée"
+                val only = if (colorEverywhere) null else com.pixelpro.anim.engine.ColorEraser.strokeAt(d.strokes, lx, ly, r)
+                return eraseVectorColor(l, c, only)
+            }
+            else -> return "La gomme couleur agit sur un calque image ou un calque de dessin"
+        }
+    }
+
+    /** Efface la couleur active (celle du pinceau) dans tout le calque courant. */
+    fun eraseActiveColor(): String {
+        val l = layer ?: return "Choisissez un calque"
+        if (l.locked) return "Calque verrouillé 🔒"
+        val c = color or (0xFF shl 24)
+        return when (l.type) {
+            LayerType.IMAGE -> eraseImageColor(l, c, -1, -1, everywhere = true)
+            LayerType.VECTOR -> eraseVectorColor(l, c, null)
+            else -> "La gomme couleur agit sur un calque image ou un calque de dessin"
+        }
+    }
+
+    private fun eraseImageColor(l: Layer, c: Int, x: Int, y: Int, everywhere: Boolean = colorEverywhere): String {
+        val bmp = l.image ?: return "Ce calque n'a pas d'image"
+        val res = com.pixelpro.anim.engine.ColorEraser.eraseBitmap(bmp, c, colorTolerance, !everywhere, x, y)
+            ?: return "Aucun pixel de la couleur ${hex(c)} (augmentez la tolérance)"
+        checkpoint()
+        l.image = res.bitmap
+        l.imageData = com.pixelpro.anim.model.ProjectIO.encodeBitmap(res.bitmap)
+        notifyChanged()
+        return "Couleur ${hex(c)} effacée : ${res.erased} pixels" + if (everywhere) " dans toute l'image" else " dans la zone touchée"
+    }
+
+    private fun eraseVectorColor(l: Layer, c: Int, only: Stroke?): String {
+        val d = project.drawingFor(l, frame) ?: return "Rien à effacer sur cette image"
+        val res = com.pixelpro.anim.engine.ColorEraser.eraseVector(d.strokes, c, colorTolerance, only)
+        if (res.changed == 0) return "Aucun élément de la couleur ${hex(c)} (augmentez la tolérance)"
+        checkpoint()
+        d.strokes.clear(); d.strokes.addAll(res.strokes)
+        clearSelection()
+        notifyChanged()
+        return "Couleur ${hex(c)} effacée sur ${res.changed} élément(s)"
     }
 
     // ---------- Rig automatique (personnage animable depuis une image) ----------

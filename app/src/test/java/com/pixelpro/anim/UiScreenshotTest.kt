@@ -237,6 +237,28 @@ class UiScreenshotTest {
 
     @Test
     @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
+    fun v34Workflow() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        ShadowDialog.getLatestDialog()?.dismiss()
+        idle()
+        val e = a.editor
+        val cv = find(a.window.decorView, CanvasView::class.java)!!
+        cv.draw(Canvas(Bitmap.createBitmap(cv.width, cv.height, Bitmap.Config.ARGB_8888)))
+        val img = com.pixelpro.anim.model.Layer("Image importée", com.pixelpro.anim.model.LayerType.IMAGE)
+        img.image = TestCharacters.front()
+        img.imageData = com.pixelpro.anim.model.ProjectIO.encodeBitmap(img.image!!)
+        e.project.layers.add(img)
+        e.selectLayer(e.project.layers.size - 1)
+        e.tool = com.pixelpro.anim.editor.Tool.ERASER
+        e.eraserColor = true
+        e.color = TestCharacters.SHIRT
+        e.eraseActiveColor()
+        idle()
+        snapshot(a, "ui_v34_color_eraser.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
     fun v33Workflow() {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         ShadowDialog.getLatestDialog()?.dismiss()

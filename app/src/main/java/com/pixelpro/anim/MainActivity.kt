@@ -690,11 +690,25 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                 add("Tous les os", icon = "trash") { if (!editor.clearBones()) toast("Aucun os sur ce calque") }
             }
             Tool.ERASER -> {
-                add("Gomme : précise", "Efface seulement ce qui est sous la gomme", selected = !editor.eraserWhole) {
-                    editor.eraserWhole = false; editor.notifyChanged()
+                add("Gomme : précise", "Efface seulement ce qui est sous la gomme", selected = !editor.eraserWhole && !editor.eraserColor) {
+                    editor.eraserWhole = false; editor.eraserColor = false; editor.notifyChanged()
                 }
-                add("Élément entier", "Supprime tout le trait touché", selected = editor.eraserWhole) {
-                    editor.eraserWhole = true; editor.notifyChanged()
+                add("Élément entier", "Supprime tout le trait touché", selected = editor.eraserWhole && !editor.eraserColor) {
+                    editor.eraserWhole = true; editor.eraserColor = false; editor.notifyChanged()
+                }
+                add("Gomme couleur", "Touchez une couleur : tous ses pixels sont effacés", selected = editor.eraserColor) {
+                    editor.eraserColor = true; editor.notifyChanged()
+                    toast("Touchez la couleur à effacer (image importée ou dessin) — annulable")
+                }
+                if (editor.eraserColor) {
+                    add("Toute l'image", "Efface cette couleur partout", selected = editor.colorEverywhere) {
+                        editor.colorEverywhere = true; editor.notifyChanged()
+                    }
+                    add("Zone touchée", "Efface seulement la zone de cette couleur sous le doigt", selected = !editor.colorEverywhere) {
+                        editor.colorEverywhere = false; editor.notifyChanged()
+                    }
+                    add("Tolérance : ${editor.colorTolerance}", "Plus haut = efface aussi les nuances proches") { dialogs.showColorTolerance() }
+                    add("Effacer la couleur active", "Efface la couleur du pinceau dans tout le calque") { toast(editor.eraseActiveColor()) }
                 }
             }
             Tool.STAMP -> add(if (editor.clipboard.isEmpty()) "Presse-papiers vide : copiez des traits (Lasso)" else "Touchez pour poser ${editor.clipboard.size} élément(s)") {}

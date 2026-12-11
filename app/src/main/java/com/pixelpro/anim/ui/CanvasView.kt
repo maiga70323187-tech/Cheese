@@ -954,6 +954,15 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         rawX = x; rawY = y
         speedP = 0.85f
         val pr = if (pr0 == 1f && editor.speedPressure && editor.tool == Tool.BRUSH) speedP else pr0
+        if (editor.tool == Tool.ERASER && editor.eraserColor) {
+            // Gomme couleur : un toucher = une couleur effacée
+            mode = Mode.IGNORE
+            if (!computeToLocal()) return
+            val lp = local(x, y)
+            val r = 4f * density / viewM.mapRadius(1f)
+            host?.toast(editor.eraseColorAt(lp[0], lp[1], r))
+            return
+        }
         when (val t = editor.tool) {
             Tool.TRANSFORM -> {
                 if (editor.poseMode) { poseDown(x, y); return }

@@ -924,6 +924,20 @@ class EditorDialogs(private val h: DialogHost) {
             .setNegativeButton("Annuler", null).show()
     }
 
+    // ------------------------------------------------------------------ Gomme couleur
+
+    /** Tolérance de la gomme couleur : 0 = couleur exacte, plus haut = nuances proches aussi. */
+    fun showColorTolerance() {
+        var t = e.colorTolerance
+        val (scroll, b) = box()
+        b.addView(note("0 : seulement la couleur exacte. 30 à 60 : la couleur et ses nuances proches (conseillé pour une photo ou une image JPEG). " +
+            "Plus haut : des couleurs de plus en plus différentes sont aussi effacées."))
+        b.addView(slider("Tolérance", 0, 160, t) { t = it })
+        AlertDialog.Builder(a).setTitle("🧽 Gomme couleur").setView(scroll)
+            .setPositiveButton("OK") { _, _ -> e.colorTolerance = t; e.notifyChanged() }
+            .setNegativeButton("Annuler", null).show()
+    }
+
     // ------------------------------------------------------------------ Rig automatique
 
     /** Personnage animable depuis une image : découpage, articulations, yeux, bouche — tout automatique. */

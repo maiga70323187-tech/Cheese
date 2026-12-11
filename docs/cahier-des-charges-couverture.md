@@ -1,4 +1,4 @@
-# Couverture du cahier des charges (version 3.3.0)
+# Couverture du cahier des charges (version 3.4.0)
 
 **Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
 **Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
@@ -12,7 +12,7 @@
 ## Synthèse
 
 - **Couvert** : les 10 grandes capacités sauf deux (compositing nodal complet, 3D), sous une forme adaptée au téléphone.
-- **Tests** : 104 tests automatiques. Ils couvrent le modèle, le rendu, le calque automatique, le rig automatique et les animations toutes faites, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
+- **Tests** : 110 tests automatiques. Ils couvrent le modèle, le rendu, le calque automatique, le rig automatique et les animations toutes faites, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
 - **À valider sur appareil réel** : l'export MP4, l'intégration du son dans le MP4 et la lecture du son. Ils reposent sur les encodeurs matériels.
 
 ## I. Les dix grandes capacités
@@ -280,6 +280,7 @@ Fonctions repérées dans un tutoriel vidéo sur le montage d'un personnage déc
 | Zoom jusqu'au pixel | ✅ | 3 % à 6 400 %, niveaux exacts (100 % = pixel pour pixel), images sans flou à fort zoom, grille des pixels dès 800 % |
 | Crayon pixel | ✅ | Points calés au centre des pixels, tracé de Bresenham, carrés nets sans anticrénelage |
 | Gomme au pixel près | ✅ | Taille 1, trace continue ; carré exact avec le crayon pixel, pixels isolés conservés |
+| Gomme couleur | 🆕 3.4 ✅ | Toucher une couleur efface tous ses pixels (toute l'image ou zone touchée), tolérance réglable, bords adoucis ; image importée (transparence enregistrée) ou dessin vectoriel (aplats et traits) ; annulable |
 | Papier calque | ✅ | Import dédié : modèle estompé, verrouillé, jamais exporté ; calque d'encrage créé au-dessus |
 | Calque automatique (vectorisation) | 3.2 ✅ | Couleurs et contours, trait seul, aplats seuls ou traits sombres ; fond uni retiré ; résultat déterministe ; contours lissés (3.3). Les dégradés et ombres douces deviennent des aplats en paliers. |
 
