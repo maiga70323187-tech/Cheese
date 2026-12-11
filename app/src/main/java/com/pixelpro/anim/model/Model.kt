@@ -106,6 +106,8 @@ class Stroke(
     /** Pinceau texturé : dispersion des empreintes (en largeurs de trait) et nombre d'empreintes par pas. */
     val scatter: Float = 0.6f,
     val stamps: Int = 3,
+    /** Pinceau texturé : grain des empreintes (null = rond ; « @craie »… = fourni ; sinon grain importé du projet). */
+    val grain: String? = null,
 ) {
     val pointCount: Int get() = points.size / 2
 
@@ -120,9 +122,9 @@ class Stroke(
         style: BrushStyle = this.style, text: String? = this.text, font: Int = this.font, angle: Float = this.angle,
         reveal: Float = this.reveal, fillType: FillType = this.fillType, fillColor2: Int? = this.fillColor2,
         textAnim: Int = this.textAnim, art: Int = this.art, bone: Int = this.bone, pressureFx: Int = this.pressureFx,
-        invisible: Boolean = this.invisible, scatter: Float = this.scatter, stamps: Int = this.stamps,
+        invisible: Boolean = this.invisible, scatter: Float = this.scatter, stamps: Int = this.stamps, grain: String? = this.grain,
     ) = Stroke(kind, points, pressures, color, width, fillColor, style, text, font, angle, reveal, fillType, fillColor2, textAnim, art, bone, pressureFx,
-        invisible, scatter, stamps)
+        invisible, scatter, stamps, grain)
 
     fun withFill(c: Int?) = copy(fillColor = c)
 
@@ -502,15 +504,18 @@ data class ColorGrade(
         return y.coerceIn(0f, 1f)
     }
 
-    /** Applique l'étalonnage au bitmap (sur place). */
-    fun apply(b: Bitmap) {
+    /** Applique l'étalonnage au bitmap (sur place), éventuellement limité à un rectangle. */
+    fun apply(b: Bitmap, area: android.graphics.Rect? = null) {
         if (isNeutral) return
         val lut = IntArray(256) { (curve(it / 255f) * 255f + 0.5f).toInt() }
         val warm = temperature * 20f
-        val w = b.width; val h = b.height
+        val x0 = (area?.left ?: 0).coerceIn(0, b.width); val y0 = (area?.top ?: 0).coerceIn(0, b.height)
+        val x1 = (area?.right ?: b.width).coerceIn(x0, b.width); val y1 = (area?.bottom ?: b.height).coerceIn(y0, b.height)
+        val w = x1 - x0
+        if (w <= 0 || y1 <= y0) return
         val row = IntArray(w)
-        for (y in 0 until h) {
-            b.getPixels(row, 0, w, 0, y, w, 1)
+        for (y in y0 until y1) {
+            b.getPixels(row, 0, w, x0, y, w, 1)
             for (i in 0 until w) {
                 val c = row[i]
                 val a = c ushr 24
@@ -524,7 +529,7 @@ data class ColorGrade(
                 }
                 row[i] = (a shl 24) or (r.toInt().coerceIn(0, 255) shl 16) or (g.toInt().coerceIn(0, 255) shl 8) or bl.toInt().coerceIn(0, 255)
             }
-            b.setPixels(row, 0, w, 0, y, w, 1)
+            b.setPixels(row, 0, w, x0, y, w, 1)
         }
     }
 }
@@ -788,6 +793,8 @@ class Project(
     var grade = ColorGrade()
     /** Curseurs de poses enregistrés (tête de face ↔ profil…). */
     val poseSliders = mutableListOf<PoseSlider>()
+    /** Grains de pinceau importés (identifiant → masque 64 × 64, alpha = encre). */
+    val grains = LinkedHashMap<String, Bitmap>()
     var audio: AudioClip?
         get() = audioTracks.firstOrNull()
         set(v) {
@@ -878,6 +885,7 @@ class Project(
         audioTracks.forEach { p.audioTracks.add(it.copy()) }
         p.grade = grade
         p.poseSliders.addAll(poseSliders)
+        p.grains.putAll(grains)
         return p
     }
 

@@ -1,4 +1,4 @@
-# Couverture du cahier des charges (version 2.8.0)
+# Couverture du cahier des charges (version 2.9.0)
 
 **Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
 **Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
@@ -12,7 +12,7 @@
 ## Synthèse
 
 - **Couvert** : les 10 grandes capacités sauf deux (compositing nodal complet, 3D), sous une forme adaptée au téléphone.
-- **Tests** : 73 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
+- **Tests** : 79 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
 - **À valider sur appareil réel** : l'export MP4, l'intégration du son dans le MP4 et la lecture du son. Ils reposent sur les encodeurs matériels.
 
 ## I. Les dix grandes capacités
@@ -22,7 +22,7 @@
 | 01 | Image par image | ✅ | Dessins, exposition, pelure d'oignon, duplication, intervalles par morphing |
 | 02 | Cut-out | ✅ | Un calque par partie, parenté, pivots, clés interpolées, poses |
 | 03 | Rigging | ✅ | Pantin articulé type, bibliothèque de personnages réutilisables, limites anatomiques (calques et os), IK, contrôleurs, hiérarchie FK |
-| 04 | Dessin et illustration | ✅ | Vectoriel, styles de pinceau (dont pinceau texturé), trait invisible, formes, texte, dégradés |
+| 04 | Dessin et illustration | ✅ | Vectoriel, styles de pinceau (dont pinceau texturé à grains fournis ou importés), trait invisible, enveloppe de déformation, symétrie à axe incliné, formes, texte, dégradés |
 | 05 | Compositing | 🟡 | Calques, modes de fusion, masques, effets ; pas de vue nodale |
 | 06 | Motion design | ✅ | Texte animé, clés (position, rotation, échelle, opacité), interpolations, particules |
 | 07 | Hybride 2D/3D | ⛔ | — |

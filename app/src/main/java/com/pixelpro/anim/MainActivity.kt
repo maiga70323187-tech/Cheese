@@ -32,6 +32,7 @@ import com.pixelpro.anim.editor.Editor
 import com.pixelpro.anim.editor.Tool
 import com.pixelpro.anim.engine.Renderer
 import com.pixelpro.anim.export.AudioTools
+import com.pixelpro.anim.export.FileNames
 import com.pixelpro.anim.export.FrameRenderer
 import com.pixelpro.anim.export.GifEncoder
 import com.pixelpro.anim.export.MediaSaver
@@ -64,7 +65,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
 
     override lateinit var editor: Editor
     override val activity: Activity get() = this
-    private val dialogs by lazy { EditorDialogs(this) }
+    private val dialogs by lazy { EditorDialogs(this).also { it.onPickGrain = { pickGrain() } } }
     private var contextBar: LinearLayout? = null
     private var contextScroll: View? = null
     /** Vue de référence flottante (modèle couleur toujours visible). */
@@ -136,6 +137,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         editor.stylusOnly = prefs.getBoolean("stylusOnly", false)
         editor.pressureFx = prefs.getInt("pressureFx", 0).coerceIn(0, 2)
         editor.speedPressure = prefs.getBoolean("speedPressure", false)
+        editor.gradePreview = prefs.getBoolean("gradePreview", true)
         timelineVisible = prefs.getBoolean("timelineVisible2", false)
         refVisible = prefs.getBoolean("refVisible", false)
         refMode = prefs.getInt("refMode", 0)
@@ -154,6 +156,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .putBoolean("stylusOnly", editor.stylusOnly)
             .putInt("pressureFx", editor.pressureFx)
             .putBoolean("speedPressure", editor.speedPressure)
+            .putBoolean("gradePreview", editor.gradePreview)
             .putBoolean("timelineVisible2", timelineVisible)
             .putBoolean("refVisible", refVisible)
             .putInt("refMode", refMode)
@@ -536,7 +539,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
     /** Options propres à l'outil actif (sélection, styles, remplissage, pivot…), dans la pastille flottante. */
     private fun refreshContext() {
         val key = "${editor.eraserWhole}|${editor.boneAdjust}|${editor.currentArt}|${editor.layer?.bones?.size}|${editor.pointEdit}|${editor.boneIK}|${editor.motionPath != null}|${editor.selection.size}|${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
-            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}|$fullscreen|${editor.symmetry}|${editor.fillMode}|${editor.symAxisEdit}|${editor.pressureFx}|${editor.speedPressure}|${editor.invisibleLine}"
+            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}|$fullscreen|${editor.symmetry}|${editor.fillMode}|${editor.symAxisEdit}|${editor.pressureFx}|${editor.speedPressure}|${editor.invisibleLine}|${editor.symAngle}|${editor.envelope != null}|${editor.brushGrain}"
         if (key == contextKey) return
         contextKey = key
         val bar = contextBar ?: return
@@ -571,6 +574,11 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                     add("Sans remplissage") { editor.styleSelection(removeFill = true) }
                     add("Épaisseur ${editor.brushSize.roundToInt()}") { editor.styleSelection(width = editor.brushSize) }
                     add("Style") { dialogs.showBrushStyle() }
+                    add("Enveloppe", "Déformer la sélection avec une grille de 9 poignées", "grid", editor.envelope != null) {
+                        if (editor.envelope != null) { editor.endEnvelope(); toast("Enveloppe terminée") }
+                        else if (editor.beginEnvelope()) { editor.pointEdit = false; toast("Tirez les 9 poignées : coins, milieux des bords, centre") }
+                    }
+                    if (editor.envelope != null) add("Remettre à plat") { editor.resetEnvelope() }
                     if (editor.selection.size == 1) add("Points", "Modifier le tracé point par point", selected = editor.pointEdit) {
                         editor.pointEdit = !editor.pointEdit
                         editor.notifyChanged()
@@ -586,7 +594,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             Tool.BRUSH, Tool.LINE, Tool.RECT, Tool.ELLIPSE, Tool.POLYLINE -> {
                 if (editor.tool == Tool.BRUSH) {
                     add(editor.brushStyle.label, "Style du trait et pinceaux enregistrés", "brush") { dialogs.showBrushStyle() }
-                    if (editor.brushStyle == com.pixelpro.anim.model.BrushStyle.SCATTER) add("Texture…", "Empreintes par pas et dispersion", "sparkle") { dialogs.showScatterOptions() }
+                    if (editor.brushStyle == com.pixelpro.anim.model.BrushStyle.SCATTER) add("Texture : ${com.pixelpro.anim.engine.Grains.label(editor.brushGrain)}", "Grain, empreintes par pas et dispersion", "sparkle") { dialogs.showScatterOptions() }
                     add("Pression : ${com.pixelpro.anim.model.PressureFx.NAMES[editor.pressureFx]}", "Ce que la pression du stylet fait varier", "pressure") {
                         editor.pressureFx = (editor.pressureFx + 1) % 3
                         savePrefs(); editor.notifyChanged()
@@ -621,6 +629,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                         toast(if (editor.symAxisEdit) "Glissez sur la feuille pour placer l'axe (aimanté au centre)" else "Axe verrouillé : vous pouvez dessiner")
                     }
                     add("Centrer l'axe") { editor.setSymmetryAxis(0.5f, 0.5f) }
+                    add("Inclinaison : ${editor.symAngle.roundToInt()}°", "Faire pivoter l'axe (ou glisser la poignée ronde en mode « Déplacer l'axe »)", "axis", editor.symAngle != 0f) { showSymAngle() }
                 }
                 if (editor.tool == Tool.POLYLINE) {
                     add("Terminer", icon = "check") { if (canvasView?.finishPolyline() != true) toast("Posez au moins deux points") }
@@ -1007,6 +1016,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .section("Affichage")
             .item("grid", "Grille, perspective, miroir, table lumineuse…") { dialogs.showViewOptions { canvasView?.resetView() } }
             .toggle("reference", "Vue de référence", refVisible) { showReference(it) }
+            .apply { if (!editor.project.grade.isNeutral) toggle("grade", "Étalonnage visible dans l'éditeur", editor.gradePreview) { editor.gradePreview = it; savePrefs(); editor.notifyChanged() } }
             .item("palette", "Palette partagée entre projets…") { dialogs.showSharedPalette() }
             .section("Projet")
             .item("save", "Enregistrer") { saveCurrent(silent = false) }
@@ -1023,6 +1033,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
     private fun showExportSheet() {
         Sheet(this, "Exporter", "Les fichiers sont enregistrés dans la galerie ou dans Téléchargements")
             .item("grade", if (editor.project.grade.isNeutral) "Étalonnage avant export…" else "Étalonnage : actif (modifier…)", "Courbes de couleur appliquées à tout le film") { dialogs.showGrade() }
+            .item("pencil", "Noms des fichiers…", "Modèle : " + exportTemplate() + " → " + FileNames.format(exportTemplate(), editor.project, exportCount(editor.project.name) + 1)) { showFileNames() }
             .item("film", "Vidéo MP4 (avec le son)", "Réseaux sociaux, YouTube, WhatsApp") { showExportVideo() }
             .item("film", "GIF animé") { showExportGif() }
             .item("image", "Image courante (PNG)") { exportCurrentFrame() }
@@ -1339,6 +1350,16 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         }
     }
 
+    private fun pickGrain() {
+        val i = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent.createChooser(i, "Choisir une image de grain"), REQ_GRAIN)
+        } catch (e: ActivityNotFoundException) {
+            toast("Aucune application de galerie disponible")
+        }
+    }
+
     private fun pickAudio() {
         val i = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = "audio/*"
@@ -1363,6 +1384,19 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
+        if (requestCode == REQ_GRAIN && resultCode == RESULT_OK && uri != null) {
+            Thread {
+                val m = runCatching { com.pixelpro.anim.engine.Grains.normalize(decodeSampled(uri, 512)) }.getOrNull()
+                runOnUiThread {
+                    if (m == null) { toast("Image illisible"); return@runOnUiThread }
+                    editor.addGrain(m)
+                    refreshUi()
+                    toast("Grain importé et choisi pour le pinceau texturé")
+                    dialogs.showScatterOptions()
+                }
+            }.start()
+            return
+        }
         if (requestCode == REQ_REFERENCE && resultCode == RESULT_OK && uri != null) {
             Thread {
                 val bmp = runCatching { decodeSampled(uri, 1024) }.getOrNull()
@@ -1422,8 +1456,69 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
 
     // ------------------------------------------------------------------ Export
 
-    private fun stamp(name: String) =
-        repo.safeName(name).replace(' ', '_') + "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.FRANCE).format(Date())
+    private fun exportTemplate(): String = prefs.getString("exportTemplate", FileNames.DEFAULT) ?: FileNames.DEFAULT
+    private fun exportCount(name: String) = prefs.getInt("exportNum:$name", 0)
+
+    /** Nom d'un export (sans extension) selon le modèle choisi ; {num} avance à chaque export du projet. */
+    private fun stamp(name: String): String {
+        val n = exportCount(name) + 1
+        prefs.edit().putInt("exportNum:$name", n).apply()
+        val p = editor.project
+        val probe = if (p.name == name) p else Project(name, p.width, p.height, p.fps, p.frameCount)
+        return FileNames.format(exportTemplate(), probe, n)
+    }
+
+    private fun showFileNames() {
+        val (scroll, box) = dialogBox()
+        val input = EditText(this).apply { setText(exportTemplate()); setSingleLine(); setTextColor(TEXT) }
+        val preview = TextView(this).apply { setTextColor(ACCENT); textSize = 13f; setPadding(0, px(6), 0, px(6)) }
+        fun upd() { preview.text = "Exemple : " + FileNames.format(input.text.toString(), editor.project, exportCount(editor.project.name) + 1) + ".mp4" }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) = upd()
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        box.addView(label("Modèles"))
+        for ((lab, t) in FileNames.PRESETS) box.addView(android.widget.Button(this).apply { text = lab; isAllCaps = false; setOnClickListener { input.setText(t); input.setSelection(t.length) } })
+        box.addView(label("Modèle personnalisé"))
+        box.addView(input)
+        box.addView(preview)
+        box.addView(label("Balises (toucher pour insérer)"))
+        for ((tag, what) in FileNames.TAGS) box.addView(TextView(this).apply {
+            text = "$tag  —  $what"; setTextColor(TEXT); textSize = 13f; setPadding(0, px(6), 0, px(6))
+            setOnClickListener { val i = input.selectionStart.coerceAtLeast(0); input.text.insert(i, tag) }
+        })
+        upd()
+        AlertDialog.Builder(this).setTitle("Noms des fichiers exportés").setView(scroll)
+            .setPositiveButton("Enregistrer") { _, _ ->
+                prefs.edit().putString("exportTemplate", input.text.toString().ifBlank { FileNames.DEFAULT }).apply()
+                toast("Prochain export : " + FileNames.format(exportTemplate(), editor.project, exportCount(editor.project.name) + 1))
+            }
+            .setNeutralButton("Remettre à zéro le n°") { _, _ -> prefs.edit().remove("exportNum:${editor.project.name}").apply(); toast("Numérotation de ce projet remise à 001") }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    private fun showSymAngle() {
+        val (scroll, box) = dialogBox()
+        val tv = TextView(this).apply { setTextColor(TEXT); textSize = 14f }
+        val sb = SeekBar(this).apply { max = 180; progress = (editor.symAngle + 90f).roundToInt() }
+        fun upd() { tv.text = "Inclinaison de l'axe : ${editor.symAngle.roundToInt()}°" }
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, v: Int, user: Boolean) { if (user) { editor.setSymmetryAngle(v - 90f); upd() } }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) { sb.progress = (editor.symAngle + 90f).roundToInt() }
+        })
+        box.addView(tv); box.addView(sb)
+        val row = LinearLayout(this)
+        for (v in listOf(-45, 0, 45, 90)) row.addView(android.widget.Button(this).apply {
+            text = "$v°"; isAllCaps = false
+            setOnClickListener { editor.setSymmetryAngle(v.toFloat()); sb.progress = v + 90; upd() }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(row)
+        box.addView(TextView(this).apply { setTextColor(TEXT_DIM); textSize = 12f; text = "Aimanté à 0° et ±45°. En mode « Déplacer l'axe », la poignée ronde au bout de l'axe le fait pivoter au doigt." })
+        upd()
+        AlertDialog.Builder(this).setTitle("Incliner l'axe de symétrie").setView(scroll).setPositiveButton("OK") { _, _ -> refreshUi() }.show()
+    }
 
     private fun dims(p: Project, maxLong: Int, align: Int): Pair<Int, Int> {
         val s = min(1f, maxLong / max(p.width, p.height).toFloat())
@@ -1822,6 +1917,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         private const val REQ_IMAGE = 41
         private const val REQ_AUDIO = 42
         private const val REQ_REFERENCE = 43
+        private const val REQ_GRAIN = 44
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val BG = Theme.BG

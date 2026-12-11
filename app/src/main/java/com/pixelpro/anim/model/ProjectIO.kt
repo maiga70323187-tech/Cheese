@@ -52,6 +52,7 @@ object ProjectIO {
                     .put("names", JSONArray(ps.names)).put("poses", JSONArray().apply { ps.poses.forEach { put(poseToJson(it)) } }))
             }
         })
+        if (p.grains.isNotEmpty()) o.put("grains", JSONObject().apply { p.grains.forEach { (k, b) -> put(k, encodeBitmap(b)) } })
         o.put("layers", JSONArray().apply { p.layers.forEach { put(layerToJson(it)) } })
         return o
     }
@@ -196,7 +197,7 @@ object ProjectIO {
         if (s.bone >= 0) o.put("bn", s.bone)
         if (s.pressureFx != 0) o.put("pf", s.pressureFx)
         if (s.invisible) o.put("inv", true)
-        if (s.style == BrushStyle.SCATTER) { o.put("sc", r(s.scatter)); o.put("sn", s.stamps) }
+        if (s.style == BrushStyle.SCATTER) { o.put("sc", r(s.scatter)); o.put("sn", s.stamps); s.grain?.let { o.put("gr", it) } }
         return o
     }
 
@@ -247,6 +248,13 @@ object ProjectIO {
                 val n = ps.getJSONArray("names"); val po = ps.getJSONArray("poses")
                 p.poseSliders.add(PoseSlider(ps.getString("name"), (0 until n.length()).map { n.getString(it) },
                     (0 until po.length()).map { poseFromJson(po.getJSONObject(it)) }, ps.optDouble("value", 0.0).toFloat()))
+            }
+        }
+        o.optJSONObject("grains")?.let { g ->
+            for (k in g.keys()) decodeBitmap(g.getString(k))?.let { b ->
+                val m = com.pixelpro.anim.engine.Grains.normalize(b)
+                p.grains[k] = m
+                com.pixelpro.anim.engine.Grains.register(k, m)
             }
         }
         val layers = o.optJSONArray("layers") ?: JSONArray()
@@ -370,6 +378,7 @@ object ProjectIO {
             o.optBoolean("inv", false),
             o.optDouble("sc", 0.6).toFloat(),
             o.optInt("sn", 3),
+            if (o.has("gr")) o.getString("gr") else null,
         )
     }
 

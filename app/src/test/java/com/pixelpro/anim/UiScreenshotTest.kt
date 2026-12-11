@@ -77,6 +77,56 @@ class UiScreenshotTest {
 
     @Test
     @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
+    fun v29Workflow() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        ShadowDialog.getLatestDialog()?.dismiss()
+        idle()
+        val root = a.window.decorView
+        val cv = find(root, CanvasView::class.java)!!
+        val w = cv.width.toFloat()
+        val h = cv.height.toFloat()
+        val e = a.editor
+        cv.draw(Canvas(Bitmap.createBitmap(cv.width, cv.height, Bitmap.Config.ARGB_8888)))
+        // 1. Axe de symétrie incliné : une aile en miroir
+        e.tool = com.pixelpro.anim.editor.Tool.BRUSH
+        e.symmetry = 1
+        e.setSymmetryAngle(30f)
+        e.brushSize = 9f
+        e.color = 0xFF14213D.toInt()
+        drag(cv, w * 0.55f, h * 0.45f, w * 0.80f, h * 0.40f)
+        drag(cv, w * 0.55f, h * 0.50f, w * 0.85f, h * 0.52f)
+        e.color = 0xFF1F6FEB.toInt()
+        circle(cv, w * 0.68f, h * 0.47f, w * 0.03f)
+        e.symAxisEdit = true
+        e.notifyChanged(); idle()
+        snapshot(a, "ui_v29_symmetry.png")
+        // 2. Pinceau à grain, enveloppe et étalonnage visible dans l'éditeur
+        e.symAxisEdit = false; e.symmetry = 0; e.setSymmetryAngle(0f)
+        e.layer!!.drawingAt(0)!!.strokes.clear()
+        e.brushStyle = com.pixelpro.anim.model.BrushStyle.SCATTER
+        e.brushScatter = 0.25f; e.brushStamps = 2; e.brushSize = 110f
+        e.brushGrain = "@craie"; e.color = 0xFF2E7D32.toInt()
+        drag(cv, w * 0.12f, h * 0.42f, w * 0.88f, h * 0.42f)
+        e.brushGrain = "@fusain"; e.color = 0xFF14213D.toInt()
+        drag(cv, w * 0.12f, h * 0.49f, w * 0.88f, h * 0.49f)
+        e.brushStyle = com.pixelpro.anim.model.BrushStyle.SMOOTH
+        val p = e.project
+        val d = e.drawingForEdit()!!
+        d.strokes.add(com.pixelpro.anim.model.Stroke(com.pixelpro.anim.model.ShapeKind.RECT,
+            floatArrayOf(p.width * 0.3f, p.height * 0.62f, p.width * 0.7f, p.height * 0.9f), null, 0xFF14213D.toInt(), 6f, fillColor = 0xFFFFB300.toInt()))
+        e.tool = com.pixelpro.anim.editor.Tool.SELECT
+        e.setSelection(listOf(d.strokes.size - 1))
+        e.beginEnvelope()
+        val env = e.envelope!!
+        e.moveEnvelopePoint(4, env.points[8], env.points[9] - p.height * 0.12f)
+        e.moveEnvelopePoint(1, env.points[2], env.points[3] - p.height * 0.08f)
+        p.grade = com.pixelpro.anim.model.ColorGrade(temperature = 0.6f, saturation = 1.2f, contrast = 0.3f)
+        e.notifyChanged(); idle()
+        snapshot(a, "ui_v29_envelope.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
     fun advancedWorkflow() {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         ShadowDialog.getLatestDialog()?.dismiss()

@@ -676,14 +676,20 @@ class EditorDialogs(private val h: DialogHost) {
         b.addView(label("Couleur"))
         b.addView(slider("Saturation", 0, 200, pct(g.saturation), { "$it %" }) { g = g.copy(saturation = it / 100f); refresh() })
         b.addView(slider("Température (froid ↔ chaud)", -100, 100, pct(g.temperature)) { g = g.copy(temperature = it / 100f); refresh() })
-        b.addView(note("Appliqué à tout le film à l'export (vidéo, GIF, images, sprites). L'éditeur garde les couleurs d'origine pour dessiner. " +
+        val live = android.widget.CheckBox(a).apply {
+            text = "Voir l'étalonnage dans l'éditeur"; setTextColor(TEXT); isChecked = e.gradePreview
+            setOnCheckedChangeListener { _, v -> e.gradePreview = v }
+        }
+        b.addView(live)
+        b.addView(note("Appliqué à tout le film à l'export (vidéo, GIF, images, sprites). Dans l'éditeur, décochez la case pour dessiner avec les couleurs d'origine. " +
             "Exemples : nuit = tons moyens −30, température −40 ; soleil couchant = température +50, saturation 120 %."))
         refresh()
         AlertDialog.Builder(a).setTitle("Étalonnage du film").setView(scroll)
             .setPositiveButton("Appliquer") { _, _ ->
                 p.grade = before
-                if (g != before) { e.checkpoint(); p.grade = g; e.notifyChanged() }
-                h.toast(if (g.isNeutral) "Étalonnage neutre" else "Étalonnage appliqué à l'export")
+                if (g != before) { e.checkpoint(); p.grade = g }
+                e.notifyChanged()
+                h.toast(if (g.isNeutral) "Étalonnage neutre" else if (e.gradePreview) "Étalonnage appliqué (visible dans l'éditeur et à l'export)" else "Étalonnage appliqué à l'export")
             }
             .setNeutralButton("Neutre") { _, _ ->
                 p.grade = before
@@ -696,13 +702,42 @@ class EditorDialogs(private val h: DialogHost) {
 
     // ------------------------------------------------------------------ Pinceau texturé
 
+    /** Ouvre le sélecteur d'image pour importer un grain de pinceau (fourni par l'activité). */
+    var onPickGrain: (() -> Unit)? = null
+
     fun showScatterOptions() {
         val (scroll, b) = box()
-        b.addView(note("Le trait est fait d'empreintes rondes posées le long du geste, avec un tirage aléatoire fixe pour chaque trait."))
+        b.addView(note("Le trait est fait d'empreintes posées le long du geste, avec un tirage aléatoire fixe pour chaque trait."))
+        b.addView(label("Grain des empreintes"))
+        val ids = listOf<String?>(null) + com.pixelpro.anim.engine.Grains.BUILTIN.keys + e.project.grains.keys
+        val names = ids.mapIndexed { i, id ->
+            if (id != null && id !in com.pixelpro.anim.engine.Grains.BUILTIN) "Grain importé ${i - com.pixelpro.anim.engine.Grains.BUILTIN.size}"
+            else com.pixelpro.anim.engine.Grains.label(id)
+        }
+        val group = android.widget.RadioGroup(a)
+        ids.forEachIndexed { i, id ->
+            group.addView(android.widget.RadioButton(a).apply {
+                this.id = 7100 + i; text = names[i]; setTextColor(TEXT); isChecked = id == e.brushGrain
+                val m = com.pixelpro.anim.engine.Grains.get(id)
+                if (m != null) {
+                    val sw = px(26)
+                    val d = android.graphics.drawable.BitmapDrawable(a.resources, m).apply {
+                        setBounds(0, 0, sw, sw)
+                        colorFilter = android.graphics.PorterDuffColorFilter(ACCENT, android.graphics.PorterDuff.Mode.SRC_IN)
+                    }
+                    setCompoundDrawables(null, null, d, null); compoundDrawablePadding = px(10)
+                }
+            })
+        }
+        group.setOnCheckedChangeListener { _, cid -> e.brushGrain = ids.getOrNull(cid - 7100) }
+        b.addView(group)
+        var dlg: AlertDialog? = null
+        if (onPickGrain != null) b.addView(button("Importer une image de grain…") { dlg?.dismiss(); onPickGrain?.invoke() })
+        b.addView(note("Une photo de craie, de papier, d'éponge ou de feuillage convient : elle est recadrée au carré, le sombre devient l'encre."))
         b.addView(slider("Empreintes par pas", 1, 12, e.brushStamps) { e.brushStamps = it })
         b.addView(slider("Dispersion (× taille du trait)", 0, 300, (e.brushScatter * 100).roundToInt(), { "${it / 100f}" }) { e.brushScatter = it / 100f })
         b.addView(note("Conseils : craie = 4 empreintes, dispersion 0,4 ; bombe de peinture = 10 empreintes, dispersion 2 ; feuillage = 3 empreintes, dispersion 1,5 avec une grosse taille."))
-        AlertDialog.Builder(a).setTitle("Pinceau texturé").setView(scroll).setPositiveButton("OK") { _, _ -> h.refreshUi() }.show()
+        dlg = AlertDialog.Builder(a).setTitle("Pinceau texturé").setView(scroll).setPositiveButton("OK") { _, _ -> h.refreshUi() }.show()
     }
 
     fun showLibrary() {
@@ -751,13 +786,34 @@ class EditorDialogs(private val h: DialogHost) {
                         e.opacity = o.optDouble("opacity", 1.0).toFloat()
                         e.smoothing = o.optDouble("smoothing", 0.45).toFloat()
                         if (o.has("color")) e.color = o.getInt("color")
+                        e.brushScatter = o.optDouble("scatter", e.brushScatter.toDouble()).toFloat()
+                        e.brushStamps = o.optInt("stamps", e.brushStamps)
+                        e.brushGrain = if (o.has("grain")) o.getString("grain") else null
+                        // Grain importé : il voyage avec le pinceau et rejoint le projet ouvert
+                        val gid = e.brushGrain
+                        if (gid != null && o.has("grainData") && gid !in e.project.grains) {
+                            com.pixelpro.anim.model.ProjectIO.decodeBitmap(o.getString("grainData"))?.let { bm ->
+                                val m = com.pixelpro.anim.engine.Grains.normalize(bm)
+                                e.project.grains[gid] = m
+                                com.pixelpro.anim.engine.Grains.register(gid, m)
+                            }
+                        }
+                        h.refreshUi()
                         h.toast("Pinceau « ${o.getString("name")} » chargé")
                     }
                     w == styles.size + presets.length() -> askName("Nom du pinceau", "${e.brushStyle.label} ${e.brushSize.roundToInt()}") { n ->
-                        presets.put(org.json.JSONObject().put("name", n.ifBlank { "Pinceau" }).put("style", e.brushStyle.name)
-                            .put("size", e.brushSize.toDouble()).put("opacity", e.opacity.toDouble()).put("smoothing", e.smoothing.toDouble()).put("color", e.color))
+                        val o = org.json.JSONObject().put("name", n.ifBlank { "Pinceau" }).put("style", e.brushStyle.name)
+                            .put("size", e.brushSize.toDouble()).put("opacity", e.opacity.toDouble()).put("smoothing", e.smoothing.toDouble()).put("color", e.color)
+                        if (e.brushStyle == BrushStyle.SCATTER) {
+                            o.put("scatter", e.brushScatter.toDouble()).put("stamps", e.brushStamps)
+                            e.brushGrain?.let { g ->
+                                o.put("grain", g)
+                                e.project.grains[g]?.let { m -> o.put("grainData", com.pixelpro.anim.model.ProjectIO.encodeBitmap(m)) }
+                            }
+                        }
+                        presets.put(o)
                         brushPrefs.edit().putString("brush_presets", presets.toString()).apply()
-                        h.toast("Pinceau enregistré (taille, opacité, lissage, style et couleur)")
+                        h.toast(if (e.brushStyle == BrushStyle.SCATTER) "Pinceau enregistré avec sa texture (utilisable dans tous les projets)" else "Pinceau enregistré (taille, opacité, lissage, style et couleur)")
                     }
                     else -> {
                         if (presets.length() == 0) { h.toast("Aucun pinceau enregistré"); return@setItems }

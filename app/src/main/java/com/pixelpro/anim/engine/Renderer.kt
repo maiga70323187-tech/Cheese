@@ -394,6 +394,8 @@ class Renderer {
         pathEffect = android.graphics.DashPathEffect(floatArrayOf(6f, 5f), 0f)
     }
     private val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val grainPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val grainM = android.graphics.Matrix()
 
     /**
      * Pinceau texturé : empreintes rondes posées le long du trait, avec un nombre d'empreintes par pas et une dispersion
@@ -412,16 +414,32 @@ class Renderer {
         val step = max(0.8f, s.width * 0.35f)
         val count = s.stamps.coerceIn(1, 12)
         val spread = s.scatter * s.width
-        stampPaint.color = base
-        stampPaint.maskFilter = mask
+        val grain = Grains.get(s.grain)
+        if (grain == null) {
+            stampPaint.color = base
+            stampPaint.maskFilter = mask
+        } else {
+            grainPaint.colorFilter = android.graphics.PorterDuffColorFilter(base or 0xFF000000.toInt(), android.graphics.PorterDuff.Mode.SRC_IN)
+        }
         fun stamp(x: Float, y: Float, p: Float) {
             for (k in 0 until count) {
                 val dx = (rnd.nextFloat() * 2f - 1f) * spread
                 val dy = (rnd.nextFloat() * 2f - 1f) * spread
                 val r = s.width * 0.5f * (0.35f + 0.65f * rnd.nextFloat()) * (if (s.pressureFx != PressureFx.OPACITY) p else 1f)
                 val a = a0 * (0.35f + 0.4f * rnd.nextFloat()) * (if (s.pressureFx != PressureFx.WIDTH) (0.3f + 0.7f * p) else 1f)
-                stampPaint.alpha = a.toInt().coerceIn(0, 255)
-                c.drawCircle(x + dx, y + dy, max(0.4f, r), stampPaint)
+                if (grain == null) {
+                    stampPaint.alpha = a.toInt().coerceIn(0, 255)
+                    c.drawCircle(x + dx, y + dy, max(0.4f, r), stampPaint)
+                } else {
+                    // Empreinte de grain : agrandie au diamètre voulu, tournée au hasard
+                    val k2 = max(0.8f, 2f * r) / Grains.SIZE
+                    grainM.setTranslate(-Grains.SIZE / 2f, -Grains.SIZE / 2f)
+                    grainM.postRotate(rnd.nextFloat() * 360f)
+                    grainM.postScale(k2, k2)
+                    grainM.postTranslate(x + dx, y + dy)
+                    grainPaint.alpha = (a * 1.6f).toInt().coerceIn(0, 255)
+                    c.drawBitmap(grain, grainM, grainPaint)
+                }
             }
         }
         if (n == 1) { stamp(pts[0], pts[1], pr?.get(0) ?: 1f); return }

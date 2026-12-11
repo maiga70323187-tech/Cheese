@@ -117,6 +117,32 @@ class Editor(initial: Project) {
     /** Pinceau texturé : dispersion (en largeurs de trait) et empreintes par pas. */
     var brushScatter = 0.6f
     var brushStamps = 3
+    /** Grain des empreintes du pinceau texturé (null = rond, voir engine.Grains). */
+    var brushGrain: String? = null
+    /** Inclinaison de l'axe de symétrie, en degrés (0 = droit). */
+    var symAngle = 0f
+    /** Montre l'étalonnage du film dans l'éditeur. */
+    var gradePreview = true
+
+    /** Incline l'axe de symétrie (−90° à 90°), aimanté à 0° et ±45°. */
+    fun setSymmetryAngle(deg: Float) {
+        var a = deg.coerceIn(-90f, 90f)
+        for (m in floatArrayOf(-90f, -45f, 0f, 45f, 90f)) if (kotlin.math.abs(a - m) < 1.5f) a = m
+        symAngle = a
+        notifyChanged()
+    }
+
+    /** Ajoute un grain importé au projet (masque déjà normalisé) et le choisit pour le pinceau. */
+    fun addGrain(mask: android.graphics.Bitmap): String {
+        checkpoint()
+        val id = com.pixelpro.anim.engine.Grains.newId()
+        project.grains[id] = mask
+        com.pixelpro.anim.engine.Grains.register(id, mask)
+        brushGrain = id
+        brushStyle = com.pixelpro.anim.model.BrushStyle.SCATTER
+        notifyChanged()
+        return id
+    }
 
     /** Place l'axe de symétrie (fractions de la feuille), avec aimantation au centre. */
     fun setSymmetryAxis(fx: Float, fy: Float) {
@@ -525,6 +551,7 @@ class Editor(initial: Project) {
     }
 
     fun setSelection(indices: Collection<Int>) {
+        envelope = null; envelopeBase = emptyList()
         selection.clear()
         selection.addAll(indices)
         selDrawing = currentDrawing()
@@ -532,6 +559,7 @@ class Editor(initial: Project) {
     }
 
     fun clearSelection() {
+        envelope = null; envelopeBase = emptyList()
         selection.clear()
         selDrawing = null
     }
@@ -555,6 +583,42 @@ class Editor(initial: Project) {
         if (!hasSelection()) return
         for (i in selection) if (i in d.strokes.indices) d.strokes[i] = d.strokes[i].transformed(m)
         if (notify) notifyChanged()
+    }
+
+    // ---------- Enveloppe de déformation (sur la sélection) ----------
+
+    /** Enveloppe 3 × 3 active sur la sélection, ou null. */
+    var envelope: com.pixelpro.anim.engine.Envelope? = null
+        private set
+    private var envelopeBase: List<Stroke> = emptyList()
+
+    fun beginEnvelope(): Boolean {
+        val b = selectionBounds() ?: return false
+        envelope = com.pixelpro.anim.engine.Envelope(b)
+        envelopeBase = selectedStrokes()
+        notifyChanged()
+        return true
+    }
+
+    fun endEnvelope() {
+        envelope = null; envelopeBase = emptyList()
+        notifyChanged()
+    }
+
+    /** Déplace le point de contrôle i (0..8) ; appeler checkpoint() au début du geste. */
+    fun moveEnvelopePoint(i: Int, x: Float, y: Float) {
+        val e = envelope ?: return
+        if (i !in 0..8 || !hasSelection()) return
+        e.points[2 * i] = x; e.points[2 * i + 1] = y
+        replaceSelectedStrokes(envelopeBase.map { e.apply(it) })
+    }
+
+    /** Remet l'enveloppe au repos (traits d'origine). */
+    fun resetEnvelope() {
+        val e = envelope ?: return
+        checkpoint()
+        e.reset()
+        replaceSelectedStrokes(envelopeBase)
     }
 
     fun replaceSelectedStrokes(strokes: List<Stroke>) {

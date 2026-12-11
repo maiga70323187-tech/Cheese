@@ -70,7 +70,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = ACCENT }
 
     private enum class Mode { NONE, TOOL, VIEW, TRANSFORM2, PAN1, IGNORE }
-    private enum class SelOp { NONE, LASSO, MOVE, ROTATE, SCALE, POINT }
+    private enum class SelOp { NONE, LASSO, MOVE, ROTATE, SCALE, POINT, ENVELOPE }
     private var pointIdx = -1
 
     private var mode = Mode.NONE
@@ -94,6 +94,9 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private var cursorY = -1f
     private var baseT: Transform? = null
     private var axisDrag = false
+    /** Geste sur la poignée de rotation de l'axe de symétrie. */
+    private var axisRotate = false
+    private var envIdx = -1
     private var cutOnce = false
     private var speedP = 1f
     private var rawX = 0f
@@ -462,6 +465,9 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             while (i + 1 < lasso.size) { path.lineTo(lasso[i], lasso[i + 1]); i += 2 }
             c.drawPath(path, selPaint)
         }
+        editor.envelope?.let { env ->
+            if (editor.hasSelection()) { drawEnvelope(c, env); return }
+        }
         val q = selectionCorners() ?: return
         if (editor.pointEdit && editor.selection.size == 1) {
             val pts = editor.selectedStrokes().firstOrNull()?.let { editor.editablePoints(it) }
@@ -480,6 +486,25 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         val rh = rotateHandle(q)
         c.drawLine(q[8], q[9], rh[0], rh[1], selPaint)
         c.drawCircle(rh[0], rh[1], r * 1.2f, cursorPaint)
+    }
+
+    /** Grille de l'enveloppe 3 × 3 et ses neuf poignées. */
+    private fun drawEnvelope(c: Canvas, env: com.pixelpro.anim.engine.Envelope) {
+        val v = env.points.copyOf()
+        localToView().mapPoints(v)
+        // Bords et lignes médianes, tracés comme des courbes de Bézier quadratiques
+        val path = Path()
+        for (j in 0..2) {
+            path.moveTo(v[6 * j], v[6 * j + 1])
+            path.quadTo(v[6 * j + 2], v[6 * j + 3], v[6 * j + 4], v[6 * j + 5])
+        }
+        for (i in 0..2) {
+            path.moveTo(v[2 * i], v[2 * i + 1])
+            path.quadTo(v[2 * (3 + i)], v[2 * (3 + i) + 1], v[2 * (6 + i)], v[2 * (6 + i) + 1])
+        }
+        c.drawPath(path, selPaint)
+        val r = 8 * density
+        for (k in 0 until 9) c.drawCircle(v[2 * k], v[2 * k + 1], if (k == 4) r * 1.15f else r, if (k == envIdx) cursorPaint else handlePaint)
     }
 
     private fun drawPolyHint(c: Canvas) {
@@ -506,6 +531,15 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         val q = floatArrayOf(0f, 0f, p.width.toFloat(), 0f, p.width.toFloat(), p.height.toFloat(), 0f, p.height.toFloat())
         viewM.mapPoints(q)
         val path = Path().apply { moveTo(q[0], q[1]); lineTo(q[2], q[3]); lineTo(q[4], q[5]); lineTo(q[6], q[7]); close() }
+        if (editor.gradePreview && !p.grade.isNeutral) {
+            // Étalonnage en direct : seulement sur la feuille ; le fond autour est repeint s'il a été touché
+            val rb = RectF(); path.computeBounds(rb, true)
+            p.grade.apply(bmp, android.graphics.Rect(rb.left.toInt(), rb.top.toInt(), kotlin.math.ceil(rb.right).toInt(), kotlin.math.ceil(rb.bottom).toInt()))
+            cc.save()
+            cc.clipOutPath(path)
+            cc.drawColor(Theme.BG)
+            cc.restore()
+        }
         cc.drawPath(path, borderPaint)
     }
 
@@ -699,7 +733,12 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         if (l == null) { mode = Mode.IGNORE; return }
         downX = x; downY = y
         axisDrag = editor.symmetry != 0 && editor.symAxisEdit && editor.tool in symTools
-        if (axisDrag) { dragAxis(x, y); return }
+        if (axisDrag) {
+            val rh = axisRotateHandle()
+            axisRotate = rh != null && hypot(x - rh[0], y - rh[1]) < 26 * density
+            if (!axisRotate) dragAxis(x, y)
+            return
+        }
         rawX = x; rawY = y
         speedP = 0.85f
         val pr = if (pr0 == 1f && editor.speedPressure && editor.tool == Tool.BRUSH) speedP else pr0
@@ -861,7 +900,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     /** Options du pinceau portées par le trait : invisible, empreintes du pinceau texturé. */
     private fun decorate(s: Stroke): Stroke =
         if (s.kind == ShapeKind.TEXT) s
-        else s.copy(invisible = editor.invisibleLine, scatter = editor.brushScatter, stamps = editor.brushStamps)
+        else s.copy(invisible = editor.invisibleLine, scatter = editor.brushScatter, stamps = editor.brushStamps, grain = editor.brushGrain)
 
     private fun commit(s: Stroke) {
         editor.checkpoint()
@@ -880,40 +919,76 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     // ---- Symétrie de dessin
 
-    /** Glisser l'axe de symétrie (mode « Déplacer l'axe ») : seule la composante utile change. */
+    /** Glisser l'axe de symétrie (mode « Déplacer l'axe ») ; depuis la poignée ronde, l'axe pivote. */
     private fun dragAxis(x: Float, y: Float) {
         val inv = Matrix()
         if (!viewM.invert(inv)) return
         val q = floatArrayOf(x, y); inv.mapPoints(q)
         val p = editor.project
-        val fx = if (editor.symmetry == 2) editor.symX else q[0] / p.width
-        val fy = if (editor.symmetry == 1) editor.symY else q[1] / p.height
+        if (axisRotate) {
+            val dx = q[0] - p.width * editor.symX; val dy = q[1] - p.height * editor.symY
+            if (hypot(dx, dy) < 1f) return
+            var a = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat() - (if (editor.symmetry == 2) 0f else 90f)
+            while (a > 90f) a -= 180f
+            while (a < -90f) a += 180f
+            editor.setSymmetryAngle(a)
+            return
+        }
+        // Axe droit : seule la composante utile change ; axe incliné : le point d'appui suit le doigt
+        val straight = editor.symAngle == 0f
+        val fx = if (straight && editor.symmetry == 2) editor.symX else q[0] / p.width
+        val fy = if (straight && editor.symmetry == 1) editor.symY else q[1] / p.height
         editor.setSymmetryAxis(fx, fy)
+    }
+
+    /** Direction (page) de l'axe principal : vertical incliné, ou horizontal incliné en mode 2. */
+    private fun axisDir(horizontal: Boolean): FloatArray {
+        val r = Math.toRadians(editor.symAngle.toDouble())
+        val c = kotlin.math.cos(r).toFloat(); val sn = kotlin.math.sin(r).toFloat()
+        return if (horizontal) floatArrayOf(c, sn) else floatArrayOf(-sn, c)
+    }
+
+    /** Poignée de rotation de l'axe (coordonnées de la vue), en mode « Déplacer l'axe ». */
+    private fun axisRotateHandle(): FloatArray? {
+        if (editor.symmetry == 0 || !editor.symAxisEdit) return null
+        val p = editor.project
+        val d = axisDir(editor.symmetry == 2)
+        val k = 1f / viewM.mapRadius(1f)
+        val len = 64f * density * k
+        val q = floatArrayOf(p.width * editor.symX + d[0] * len, p.height * editor.symY + d[1] * len)
+        viewM.mapPoints(q)
+        return q
     }
 
     private val symTools = setOf(Tool.BRUSH, Tool.LINE, Tool.POLYLINE, Tool.RECT, Tool.ELLIPSE)
 
-    /** Axe de symétrie dans le repère du calque actif (le dessin est stocké dans ce repère). */
-    private fun symmetryAxis(): FloatArray {
+    /**
+     * Miroir dans le repère du calque actif (le dessin est stocké dans ce repère) :
+     * symétrie autour de l'axe incliné de la page, ramenée au calque (calque → page → miroir → calque).
+     */
+    private fun mirrorMatrix(sx: Float, sy: Float): Matrix {
         val p = editor.project
-        val pt = floatArrayOf(p.width * editor.symX, p.height * editor.symY)
-        editor.layer?.let { l ->
-            p.layerMatrix(l, editor.frame, tmpM)
-            val inv = Matrix()
-            if (tmpM.invert(inv)) inv.mapPoints(pt)
+        val ax = p.width * editor.symX; val ay = p.height * editor.symY
+        val page = Matrix().apply {
+            setRotate(-editor.symAngle, ax, ay)
+            postScale(sx, sy, ax, ay)
+            postRotate(editor.symAngle, ax, ay)
         }
-        return pt
+        val l = editor.layer ?: return page
+        val lm = Matrix(); p.layerMatrix(l, editor.frame, lm)
+        val inv = Matrix()
+        if (!lm.invert(inv)) return page
+        return Matrix(lm).apply { postConcat(page); postConcat(inv) }
     }
 
-    /** Le trait et ses copies symétriques (verticale, horizontale ou double). */
+    /** Le trait et ses copies symétriques (verticale, horizontale ou double, axe éventuellement incliné). */
     fun withSymmetry(s: Stroke): List<Stroke> {
         val mode = editor.symmetry
         if (mode == 0 || editor.tool !in symTools || s.kind == ShapeKind.TEXT) return listOf(s)
-        val a = symmetryAxis()
         val out = arrayListOf(s)
-        if (mode == 1 || mode == 3) out += s.transformed(Matrix().apply { setScale(-1f, 1f, a[0], a[1]) })
-        if (mode == 2 || mode == 3) out += s.transformed(Matrix().apply { setScale(1f, -1f, a[0], a[1]) })
-        if (mode == 3) out += s.transformed(Matrix().apply { setScale(-1f, -1f, a[0], a[1]) })
+        if (mode == 1 || mode == 3) out += s.transformed(mirrorMatrix(-1f, 1f))
+        if (mode == 2 || mode == 3) out += s.transformed(mirrorMatrix(1f, -1f))
+        if (mode == 3) out += s.transformed(mirrorMatrix(-1f, -1f))
         return out
     }
 
@@ -931,16 +1006,32 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         val k = 1f / viewM.mapRadius(1f)
         symPaint.strokeWidth = 1.5f * density * k
         symPaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(10f * density * k, 7f * density * k), 0f)
-        if (editor.symmetry == 1 || editor.symmetry == 3) c.drawLine(w * editor.symX, 0f, w * editor.symX, h, symPaint)
-        if (editor.symmetry == 2 || editor.symmetry == 3) c.drawLine(0f, h * editor.symY, w, h * editor.symY, symPaint)
+        val cx = w * editor.symX; val cy = h * editor.symY
+        val far = (w + h) * 2f
+        c.save()
+        c.clipRect(0f, 0f, w, h)
+        for (horiz in listOf(false, true)) {
+            if (horiz && editor.symmetry == 1 || !horiz && editor.symmetry == 2) continue
+            val d = axisDir(horiz)
+            c.drawLine(cx - d[0] * far, cy - d[1] * far, cx + d[0] * far, cy + d[1] * far, symPaint)
+        }
+        c.restore()
         if (editor.symAxisEdit) {
-            // Poignée : l'axe est déverrouillé
-            val cx = if (editor.symmetry == 2) w / 2f else w * editor.symX
-            val cy = if (editor.symmetry == 1) h / 2f else h * editor.symY
+            // Poignées : centre (déplacer) et rond au bout de l'axe (faire pivoter)
             symHandle.color = 0xFF1F6FEB.toInt()
             c.drawCircle(cx, cy, 11f * density * k, symHandle)
             symHandle.color = 0xFFFFFFFF.toInt()
             c.drawCircle(cx, cy, 5f * density * k, symHandle)
+            val d = axisDir(editor.symmetry == 2)
+            val len = 64f * density * k
+            val hx = cx + d[0] * len; val hy = cy + d[1] * len
+            symPaint.pathEffect = null
+            c.drawLine(cx, cy, hx, hy, symPaint)
+            symHandle.color = 0xFFFFFFFF.toInt()
+            c.drawCircle(hx, hy, 10f * density * k, symHandle)
+            c.drawCircle(hx, hy, 10f * density * k, symPaint)
+            symHandle.color = 0xFF1F6FEB.toInt()
+            c.drawCircle(hx, hy, 3.5f * density * k, symHandle)
         }
         c.restore()
     }
@@ -996,6 +1087,23 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         selOp = SelOp.LASSO
         lasso.clear()
         lasso.add(x); lasso.add(y)
+        val env = editor.envelope
+        if (env != null && editor.hasSelection()) {
+            val v = env.points.copyOf()
+            localToView().mapPoints(v)
+            var best = Float.MAX_VALUE
+            for (k in 0 until 9) {
+                val d = hypot(v[2 * k] - x, v[2 * k + 1] - y)
+                if (d < best) { best = d; envIdx = k }
+            }
+            if (best < 26 * density) {
+                editor.checkpoint()
+                selOp = SelOp.ENVELOPE
+                val lp = local(x, y)
+                selDownLX = lp[0] - env.points[2 * envIdx]; selDownLY = lp[1] - env.points[2 * envIdx + 1]
+            }
+            return
+        }
         if (editor.pointEdit && editor.selection.size == 1) {
             val st = editor.selectedStrokes().firstOrNull()
             val pts = st?.let { editor.editablePoints(it) }
@@ -1037,6 +1145,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         when (selOp) {
             SelOp.LASSO -> { lasso.add(x); lasso.add(y) }
             SelOp.POINT -> { val lp = local(x, y); editor.movePoint(editor.selection.first(), pointIdx, lp[0], lp[1]) }
+            SelOp.ENVELOPE -> { val lp = local(x, y); editor.moveEnvelopePoint(envIdx, lp[0] - selDownLX, lp[1] - selDownLY) }
             SelOp.MOVE, SelOp.ROTATE, SelOp.SCALE -> {
                 val lp = local(x, y)
                 val m = Matrix()
@@ -1088,6 +1197,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             }
         }
         selOp = SelOp.NONE
+        envIdx = -1
         lasso.clear()
         selBase = emptyList()
     }

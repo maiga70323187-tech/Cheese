@@ -34,7 +34,7 @@ La transcription automatique comporte des erreurs de mots (« lièvre » pour *l
 
 ## 2. Comparaison avec PixelPro Anim
 
-Légende : ✅ présent · 🆕 ajouté en 2.6, 2.7 ou 2.8 · 🟡 partiel · ❌ manquant · ⛔ hors du champ d'une application mobile
+Légende : ✅ présent · 🆕 ajouté en 2.6, 2.7, 2.8 ou 2.9 · 🟡 partiel · ❌ manquant · ⛔ hors du champ d'une application mobile
 
 | Fonction montrée | PixelPro Anim | Commentaire |
 |---|---|---|
@@ -42,9 +42,9 @@ Légende : ✅ présent · 🆕 ajouté en 2.6, 2.7 ou 2.8 · 🟡 partiel · �
 | Feuille d'exposition + timeline | ✅ | Bouton Calques. |
 | Vue nodale | ⛔ | Trop lourd sur téléphone ; les propriétés de calque (parent, masque, effets) en tiennent lieu. |
 | Vecteur pur | ✅ | Tout le dessin est vectoriel. |
-| Bitmap / vecteur texturé | 🆕 2.8 | Pinceau texturé : empreintes dispersées (nombre et dispersion réglables, tirage aléatoire stable). Pas de texture importée ni de vrai calque bitmap. |
+| Bitmap / vecteur texturé | 🆕 2.8 | Pinceau texturé : empreintes dispersées (nombre et dispersion réglables, tirage aléatoire stable) ; en 2.9, grains fournis (craie, éponge, fusain, poils) ou image de grain importée. Pas de vrai calque bitmap. |
 | Opacité du crayon selon pression / vitesse | 🆕 2.7 | Pinceau › « Pression » : épaisseur, opacité ou les deux ; « Vitesse du doigt » simule la pression sans stylet. L'inclinaison du stylet n'est pas utilisée. |
-| Guides de symétrie | 🆕 | Verticale, horizontale, double ; en 2.7, axe déplaçable (« Déplacer l'axe »), verrouillable, aimanté au centre. L'axe ne pivote pas. |
+| Guides de symétrie | 🆕 | Verticale, horizontale, double ; en 2.7, axe déplaçable (« Déplacer l'axe »), verrouillable, aimanté au centre ; en 2.9, axe inclinable (curseur ou poignée, aimanté à 0° et ±45°). |
 | Marqueurs clé / extrême / intervalle | 🆕 | Appui long sur une image › Marquer ; pastille C / E / I sur la miniature ; pelure et feuilletage filtrables. |
 | Outil de coupe des dépassements | 🆕 2.7 | Outil Couper (Plus d'outils, touche X) : toucher ou balayer un bout qui dépasse le coupe net au croisement le plus proche. |
 | Vue de référence | 🆕 2.7 | Panneau flottant (image modèle ou palette du projet), déplaçable et redimensionnable ; le toucher prend la couleur. |
@@ -55,7 +55,7 @@ Légende : ✅ présent · 🆕 ajouté en 2.6, 2.7 ou 2.8 · 🟡 partiel · �
 | Pantins, *pegs*, pivots | ✅ | Parent, pivot, clés interpolées, limites de rotation. |
 | Os et cinématique inverse | ✅ | Os, IK, contrôleurs, limites anatomiques. |
 | Déformeur tenant compte des trous | 🟡 | Pour les images : poids calculés en suivant la forme ; pour les traits vectoriels, liaison rigide ou pondérée classique. |
-| Courbes et enveloppes de déformation | ❌ | |
+| Courbes et enveloppes de déformation | 🆕 2.9 🟡 | Enveloppe 3 × 3 sur la sélection (Lasso › Enveloppe). Modification du dessin, pas encore animable dans le temps ; pas de déformeur en courbe le long d'une chaîne. |
 | Substitution de dessins | ✅ | |
 | Lip-sync automatique | ✅ | Bouches A à X, détection d'après le son. |
 | *Master controllers* (interpolation de poses de tête) | 🆕 2.7 | « Mélanger des poses » : 2 à 4 poses enregistrées, un curseur interpole transformations et os ; le dessin bascule à mi-chemin. En 2.8, les curseurs sont enregistrés dans le projet. |
@@ -64,11 +64,11 @@ Légende : ✅ présent · 🆕 ajouté en 2.6, 2.7 ou 2.8 · 🟡 partiel · �
 | Vues de dessus / de côté | ❌ | |
 | 3D (modèles, toon shader, rendu Blender / Maya) | ⛔ | |
 | Effets : lueur, flou, ombre, couleurs | ✅ 🆕 2.8 | Par calque ; animables dans le temps par clés d'effets (2.8). |
-| Courbes de couleur sur toute la scène | 🆕 2.8 | Étalonnage du film appliqué à l'export (noirs, tons moyens, hautes lumières, contraste, saturation, température). Non visible pendant le dessin. |
+| Courbes de couleur sur toute la scène | 🆕 2.8 | Étalonnage du film appliqué à l'export (noirs, tons moyens, hautes lumières, contraste, saturation, température). Visible aussi dans l'éditeur depuis la 2.9 (désactivable). |
 | Effet sur une partie du personnage / caches | 🟡 | Masques de calque (clip / clip inversé). |
 | Exports PNG / JPEG / MP4 / GIF / SVG / PDF | ✅ | Jusqu'en 4K. |
 | 8K, EXR, export After Effects | ❌ | 8K peu réaliste sur téléphone. |
-| Noms de fichiers automatiques | 🟡 | Nom du projet + date ; pas de modèle personnalisable. |
+| Noms de fichiers automatiques | 🆕 2.9 | Modèle personnalisable : projet, date, heure, format, cadence, durée, numéro d'export. |
 
 ## 3. Pistes prioritaires
 
@@ -76,9 +76,11 @@ Réalisées en 2.7 : axe de symétrie déplaçable, opacité selon la pression (
 
 Réalisées en 2.8 : curseurs de poses enregistrés, trait invisible, étalonnage du film, effets animables, pinceau texturé, icônes redessinées.
 
+Réalisées en 2.9 : étalonnage visible dans l'éditeur, enveloppe de déformation, axe de symétrie incliné, modèle de nom de fichier, grains de pinceau importés (gardés dans les pinceaux enregistrés).
+
 Suivantes (à valider) :
-1. **Étalonnage visible dans l'éditeur** (aperçu en direct, pas seulement à l'export).
-2. **Courbes de déformation** sur les traits vectoriels.
-3. **Pivot de l'axe de symétrie** (axe incliné).
-4. **Modèle de nom de fichier** personnalisable à l'export.
-5. **Texture de pinceau importée** (image de grain).
+1. **Enveloppe animable** : poser des clés de déformation dans le temps (comme les effets).
+2. **Déformeur en courbe** le long d'une chaîne de points (bras, queue, cheveux).
+3. **Vue de dessus / de côté** de la scène multiplan.
+4. **Texture de papier** sur la feuille (grain visible sous le trait et la couleur).
+5. **Export par lot** de plusieurs formats en une fois (16:9, 9:16, 1:1).

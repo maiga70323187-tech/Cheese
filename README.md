@@ -10,9 +10,23 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-2.8.0.apk`](dist/PixelProAnim-2.8.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-2.9.0.apk`](dist/PixelProAnim-2.9.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
+
+## Nouveautés v2.9.0
+
+| Fonction | Où la trouver |
+|---|---|
+| **Étalonnage visible dans l'éditeur** | Actif dès qu'un étalonnage existe ; case « Voir l'étalonnage dans l'éditeur » dans le dialogue, ou menu ⋮ › Affichage. Seule la feuille est étalonnée, pas le fond autour |
+| **Enveloppe de déformation** | Lasso › sélection › « Enveloppe » : grille de 9 poignées (coins, milieux des bords, centre) qui courbe les traits ; « Remettre à plat » revient au dessin d'origine |
+| **Axe de symétrie incliné** | Pinceau ou forme › Symétrie › « Inclinaison : 0° » (curseur, aimanté à 0° et ±45°), ou poignée ronde au bout de l'axe en mode « Déplacer l'axe » |
+| **Noms des fichiers exportés** | Exporter › « Noms des fichiers… » : modèles prêts ou personnalisés avec {projet} {date} {heure} {format} {ips} {duree} {num} |
+| **Grains de pinceau** | Pinceau texturé › « Texture… » : Ronde, Craie, Éponge, Fusain, Poils de pinceau, ou « Importer une image de grain… » (photo recadrée, le sombre devient l'encre ; enregistrée dans le projet ; un pinceau enregistré garde son grain pour tous les projets) |
+
+| Axe incliné | Enveloppe, grains, étalonnage |
+|---|---|
+| <img src="docs/captures/ui_v29_symmetry.png" width="220"> | <img src="docs/captures/ui_v29_envelope.png" width="220"> |
 
 ## Nouveautés v2.8.0
 
@@ -65,7 +79,7 @@ Direction artistique « carnet à feuilleter », pensée pour le téléphone et 
 - le mode **pro** (feuille d'exposition des calques, clés, sons) reste à un geste : bouton Calques ;
 - **accueil** : cartes de projets avec badges durée / cadence, barre du bas avec grand bouton « + ».
 
-## Fonctions (v2.8.0)
+## Fonctions (v2.9.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :
