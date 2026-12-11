@@ -10,9 +10,24 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-2.9.0.apk`](dist/PixelProAnim-2.9.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-3.0.0.apk`](dist/PixelProAnim-3.0.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
+
+## Nouveautés v3.0.0 (d'après un tutoriel de *rigging* de personnage)
+
+Fonctions tirées de l'analyse d'un tutoriel vidéo sur le montage (*rig*) d'un personnage découpé : [docs/analyse-video-rigging.md](docs/analyse-video-rigging.md).
+
+| Fonction | Où la trouver |
+|---|---|
+| **Déformeurs animés** (enveloppe et courbe) | Outil Transfo. › « Enveloppe animée » (grille de 9 poignées) ou « Courbe animée » (4 poignées : bouts et tangentes). Déplacer une poignée pose une clé sur l'image courante (poignée pleine = clé) ; entre deux clés, la forme est interpolée. « Déformeur : repos ici », « Suppr. clé du déformeur », « Retirer le déformeur » |
+| **Raccord automatique** (*auto-patch*) | Calques › ⋮ du calque › « 🩹 Raccord automatique… » : la couleur de ce calque est redessinée par-dessus un autre calque pour cacher le trait d'articulation (bras / avant-bras) ; option « Trait seul » pour isoler le trait au-dessus d'un masque (pupilles) |
+| **Calques synchronisés** | Calques › ⋮ › « 🔄 Synchroniser avec un calque… » : le calque suit les changements de dessin d'un autre par nom (bouche et mâchoire, par exemple) ; les dessins manquants sont créés |
+| **Calques clones** | Calques › ⋮ › « 🔗 Cloner » : nouveau calque qui partage la bibliothèque de dessins de la source (main gauche / main droite), avec ses propres transformations. « Détacher le clone » lui rend sa propre copie |
+| **Pivot aimanté au centre des articulations** | Outil Transfo. › Pivot : toucher près d'un cercle d'articulation place le pivot exactement en son centre (calque, parent ou enfants) |
+| **Pelure en contour** | Options de la pelure d'oignon › « Pelure en contour » : les images voisines en traits seuls, sans aplat |
+
+<img src="docs/captures/ui_v30_rig.png" width="220">
 
 ## Nouveautés v2.9.0
 
@@ -79,7 +94,7 @@ Direction artistique « carnet à feuilleter », pensée pour le téléphone et 
 - le mode **pro** (feuille d'exposition des calques, clés, sons) reste à un geste : bouton Calques ;
 - **accueil** : cartes de projets avec badges durée / cadence, barre du bas avec grand bouton « + ».
 
-## Fonctions (v2.9.0)
+## Fonctions (v3.0.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :

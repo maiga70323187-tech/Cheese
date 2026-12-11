@@ -97,6 +97,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     /** Geste sur la poignée de rotation de l'axe de symétrie. */
     private var axisRotate = false
     private var envIdx = -1
+    /** Point du déformeur saisi (outil Transformer), ou -1. */
+    private var defIdx = -1
     private var cutOnce = false
     private var speedP = 1f
     private var rawX = 0f
@@ -206,7 +208,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             c.drawCircle(cursorX, cursorY, eraserRadiusLocal() * viewM.mapRadius(1f), cursorPaint)
         }
         if (editor.tool == Tool.CUTTER && cursorX >= 0f) c.drawCircle(cursorX, cursorY, 10f * density, cursorPaint)
-        if (editor.tool == Tool.TRANSFORM && layer != null) { drawMotionPath(c, layer); drawPivot(c, layer) }
+        if (editor.tool == Tool.TRANSFORM && layer != null) { drawMotionPath(c, layer); drawDeformer(c, layer); drawPivot(c, layer) }
         if (editor.tool == Tool.BONE && layer != null) drawBones(c, layer)
         if (editor.tool == Tool.SELECT) drawSelection(c)
         if (editor.tool == Tool.POLYLINE && poly.size >= 2) drawPolyHint(c)
@@ -434,6 +436,51 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         boneIdx = -1
     }
 
+    /** Point de la vue → repère du calque actif (sans dépendre d'un calcul préalable). */
+    private fun localPoint(x: Float, y: Float): FloatArray {
+        val inv = Matrix()
+        val q = floatArrayOf(x, y)
+        if (localToView().invert(inv)) inv.mapPoints(q)
+        return q
+    }
+
+    /** Poignée du déformeur sous le doigt (coordonnées de la vue), ou -1. */
+    private fun deformerHandleAt(l: Layer, x: Float, y: Float): Int {
+        val d = l.deformer ?: return -1
+        val v = d.pointsAt(editor.frame).copyOf()
+        localToView().mapPoints(v)
+        var best = -1; var bd = 26 * density
+        for (k in 0 until v.size / 2) { val dd = hypot(v[2 * k] - x, v[2 * k + 1] - y); if (dd < bd) { bd = dd; best = k } }
+        return best
+    }
+
+    private val defPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF2E7D32.toInt() }
+    private val defHandle = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0xFF2E7D32.toInt() }
+
+    /** Déformeur animable du calque : grille d'enveloppe ou courbe, poignées vertes (pleines = clé sur cette image). */
+    private fun drawDeformer(c: Canvas, l: Layer) {
+        val d = l.deformer ?: return
+        val v = d.pointsAt(editor.frame).copyOf()
+        localToView().mapPoints(v)
+        defPaint.strokeWidth = 1.6f * density
+        val path = Path()
+        if (d.kind == com.pixelpro.anim.model.Deformer.ENVELOPE) {
+            for (j in 0..2) { path.moveTo(v[6 * j], v[6 * j + 1]); path.quadTo(v[6 * j + 2], v[6 * j + 3], v[6 * j + 4], v[6 * j + 5]) }
+            for (i in 0..2) { path.moveTo(v[2 * i], v[2 * i + 1]); path.quadTo(v[2 * (3 + i)], v[2 * (3 + i) + 1], v[2 * (6 + i)], v[2 * (6 + i) + 1]) }
+        } else {
+            path.moveTo(v[0], v[1]); path.cubicTo(v[2], v[3], v[4], v[5], v[6], v[7])
+            path.moveTo(v[0], v[1]); path.lineTo(v[2], v[3])
+            path.moveTo(v[6], v[7]); path.lineTo(v[4], v[5])
+        }
+        c.drawPath(path, defPaint)
+        val keyed = d.keys.containsKey(editor.frame)
+        val r = 7 * density
+        for (k in 0 until v.size / 2) {
+            if (keyed || k == defIdx) c.drawCircle(v[2 * k], v[2 * k + 1], r, defHandle)
+            else { c.drawCircle(v[2 * k], v[2 * k + 1], r, handlePaint); c.drawCircle(v[2 * k], v[2 * k + 1], r, defPaint) }
+        }
+    }
+
     private fun localToView(): Matrix {
         val m = Matrix()
         editor.layer?.let { editor.project.layerMatrix(it, editor.frame, m) }
@@ -525,6 +572,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         opts.onionPrev = editor.onionPrev
         opts.onionNext = editor.onionNext
         opts.onionFilter = editor.onionMarks
+        opts.onionOutline = editor.onionOutline
         opts.drawBackground = true
         renderer.renderFrame(cc, p, editor.frame, opts)
         cc.restore()
@@ -746,6 +794,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             Tool.TRANSFORM -> {
                 if (l.locked) { host?.toast("Calque verrouillé 🔒"); mode = Mode.IGNORE; return }
                 editor.checkpoint()
+                defIdx = if (editor.pivotMode) -1 else deformerHandleAt(l, x, y)
+                if (defIdx >= 0) return
                 baseT = l.transformAt(editor.frame)
                 if (editor.pivotMode) setPivotAt(l, x, y)
             }
@@ -833,6 +883,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             Tool.BONE -> editor.layer?.let { boneMove(it, x, y) }
             Tool.TRANSFORM -> {
                 val l = editor.layer ?: return
+                if (defIdx >= 0) { val lp = localPoint(x, y); editor.moveDeformerPoint(defIdx, lp[0], lp[1]); return }
                 if (editor.pivotMode) { setPivotAt(l, x, y); return }
                 val base = baseT ?: return
                 val v = viewVectorToParent(l, x - downX, y - downY)
@@ -879,7 +930,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             }
             Tool.SELECT -> selectUp(x, y)
             Tool.BONE -> boneUp()
-            Tool.TRANSFORM -> baseT = null
+            Tool.TRANSFORM -> { baseT = null; defIdx = -1 }
             Tool.ERASER -> { cursorX = -1f; finishErase() }
             Tool.CUTTER -> cursorX = -1f
         }
@@ -1204,8 +1255,35 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     // ---- Pivot
 
-    private fun setPivotAt(l: Layer, x: Float, y: Float) {
+    /**
+     * Centre de cercle d'articulation le plus proche (calque, parent et enfants), en coordonnées de la vue :
+     * le pivot s'y aimante, comme le petit point central de la méthode des articulations rondes.
+     */
+    private fun jointCenterNear(l: Layer, x: Float, y: Float): FloatArray? {
+        val p = editor.project
+        var best: FloatArray? = null; var bd = 22 * density
+        val m = Matrix()
+        for (o in p.layers) {
+            if (o !== l && o.id != l.parentId && o.parentId != l.id) continue
+            if (o.type != LayerType.VECTOR || !o.visible) continue
+            val d = p.drawingFor(o, editor.frame) ?: continue
+            p.layerMatrix(o, editor.frame, m); m.postConcat(viewM)
+            for (st in d.strokes) {
+                if (st.kind != ShapeKind.ELLIPSE) continue
+                val b = st.bounds()
+                val q = floatArrayOf(b.centerX(), b.centerY()); m.mapPoints(q)
+                val dd = hypot(q[0] - x, q[1] - y)
+                if (dd < bd) { bd = dd; best = q }
+            }
+        }
+        return best
+    }
+
+    private fun setPivotAt(l: Layer, x0: Float, y0: Float) {
         if (l.type == LayerType.CAMERA) return
+        val snap = jointCenterNear(l, x0, y0)
+        val x = snap?.get(0) ?: x0
+        val y = snap?.get(1) ?: y0
         val inv = Matrix()
         parentToView(l, Matrix()).invert(inv)
         val q = floatArrayOf(x, y)

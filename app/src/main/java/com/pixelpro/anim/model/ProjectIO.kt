@@ -74,6 +74,13 @@ object ProjectIO {
         if (l.rotMin != null && l.rotMax != null) lo.put("rotLim", JSONArray().put(r(l.rotMin!!)).put(r(l.rotMax!!)))
         l.sourceCharacter?.let { lo.put("srcChar", it) }
         if (l.characterRoot) lo.put("charRoot", true)
+        l.patchOnto?.let { lo.put("patch", it); if (l.patchLine) lo.put("patchLine", true) }
+        l.syncWith?.let { lo.put("sync", it) }
+        l.cloneOf?.let { lo.put("cloneOf", it) }
+        l.deformer?.let { d ->
+            lo.put("deform", JSONObject().put("k", d.kind).put("rest", floatsToString(d.rest, 100f))
+                .put("keys", JSONArray().apply { d.keys.forEach { (f, v) -> put(JSONArray().put(f).put(floatsToString(v, 100f))) } }))
+        }
         if (!l.effects.isEmpty) lo.put("fx", fxToJson(l.effects))
         if (l.effectKeys.isNotEmpty()) lo.put("fxKeys", JSONArray().apply { l.effectKeys.forEach { (f, e) -> put(JSONObject().put("f", f).put("fx", fxToJson(e))) } })
         l.particles?.let { lo.put("particles", particlesToJson(it)) }
@@ -259,6 +266,7 @@ object ProjectIO {
         }
         val layers = o.optJSONArray("layers") ?: JSONArray()
         for (i in 0 until layers.length()) p.layers.add(layerFromJson(layers.getJSONObject(i)))
+        linkClones(p)
         if (p.layers.none { it.type != LayerType.CAMERA }) p.layers.add(0, Layer("Calque 1").apply { drawings[0] = Drawing("1") })
         if (p.palette.isEmpty()) p.palette.addAll(Project.DEFAULT_PALETTE)
         p.frameCount = maxOf(1, p.frameCount, p.lastUsedFrame() + 1)
@@ -280,6 +288,19 @@ object ProjectIO {
         lo.optJSONArray("rotLim")?.let { l.rotMin = it.getDouble(0).toFloat(); l.rotMax = it.getDouble(1).toFloat() }
         l.sourceCharacter = lo.optString("srcChar", "").ifEmpty { null }
         l.characterRoot = lo.optBoolean("charRoot", false)
+        l.patchOnto = lo.optString("patch", "").ifEmpty { null }
+        l.patchLine = lo.optBoolean("patchLine", false)
+        l.syncWith = lo.optString("sync", "").ifEmpty { null }
+        l.cloneOf = lo.optString("cloneOf", "").ifEmpty { null }
+        lo.optJSONObject("deform")?.let { d ->
+            val k = d.optInt("k", Deformer.ENVELOPE)
+            val rest = parseFloats(d.getString("rest"))
+            if (rest.size == (if (k == Deformer.ENVELOPE) 18 else 8)) {
+                val df = Deformer(k, rest)
+                d.optJSONArray("keys")?.let { a -> for (i in 0 until a.length()) { val e = a.getJSONArray(i); val v = parseFloats(e.getString(1)); if (v.size == rest.size) df.keys[e.getInt(0)] = v } }
+                l.deformer = df
+            }
+        }
         lo.optJSONObject("fx")?.let { l.effects = fxFromJson(it) }
         lo.optJSONArray("fxKeys")?.let { a -> for (i in 0 until a.length()) { val k = a.getJSONObject(i); l.effectKeys[k.getInt("f")] = fxFromJson(k.getJSONObject("fx")) } }
         lo.optJSONObject("particles")?.let { l.particles = particlesFromJson(it) }
@@ -380,6 +401,26 @@ object ProjectIO {
             o.optInt("sn", 3),
             if (o.has("gr")) o.getString("gr") else null,
         )
+    }
+
+    /**
+     * Calques clonés : le fichier garde une copie autonome de la bibliothèque (lisible même sans la source),
+     * puis chaque dessin est remplacé par celui de la source au même rang : le partage est rétabli.
+     */
+    fun linkClones(p: Project) {
+        val parsed = p.layers.associateWith { it.pool() }
+        p.relinkClones()
+        for (l in p.layers) {
+            val src = l.cloneSource ?: continue
+            val sp = src.pool()
+            val own = parsed.getValue(l)
+            val map = java.util.IdentityHashMap<Drawing, Drawing>()
+            own.forEachIndexed { i, d -> sp.getOrNull(i)?.let { map[d] = it } }
+            for (k in l.drawings.keys.toList()) map[l.drawings[k]]?.let { l.drawings[k] = it }
+            l.reserve = l.reserve.filter { it !in map }.toMutableList()
+            l.reserve.forEach { if (src.reserve.none { r -> r === it }) src.reserve.add(it) }
+            l.reserve.clear()
+        }
     }
 
     fun encodeBitmap(b: Bitmap): String {

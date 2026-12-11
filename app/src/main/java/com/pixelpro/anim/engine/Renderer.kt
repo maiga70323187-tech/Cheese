@@ -48,6 +48,8 @@ class Renderer {
         /** Filtre des marqueurs : 0 = tous les dessins, 1 = clés, 2 = clés et extrêmes. */
         var onionFilter: Int = 0,
         var drawBackground: Boolean = true,
+        /** Pelure d'oignon en contour coloré (traits seuls, sans les aplats). */
+        var onionOutline: Boolean = false,
     ) {
         companion object {
             /** onionLayer = ALL : table lumineuse (pelure d'oignon sur tous les calques). */
@@ -85,14 +87,37 @@ class Renderer {
         for (i in p.layers.indices) {
             val layer = p.layers[i]
             if (!layer.visible || layer.type == LayerType.CAMERA) continue
-            if (opt.onion && (i == opt.onionLayer || opt.onionLayer == Options.ALL) && layer.type == LayerType.VECTOR) drawOnion(c, p, layer, frame, opt)
+            if (opt.onion && (i == opt.onionLayer || opt.onionLayer == Options.ALL) && layer.type == LayerType.VECTOR) {
+                partMode = if (opt.onionOutline) PART_LINE else PART_ALL
+                drawOnion(c, p, layer, frame, opt)
+                partMode = PART_ALL
+            }
             val below = lastDrawn
             if (layer.clipInvert && below != null) drawInvertClipped(c, p, layer, below, frame)
             else if (layer.clip && below != null) drawClipped(c, p, layer, below, frame)
             else drawLayer(c, p, layer, frame, 1f)
             lastDrawn = layer
+            // Raccords automatiques posés sur ce calque (auto-patch des articulations, trait isolé)
+            for (src in p.layers) if (src.patchOnto == layer.id && src !== layer && src.visible && src.type == LayerType.VECTOR) drawPatch(c, p, src, frame)
         }
     }
+
+    /** Redessine la couleur (ou le trait seul) d'un calque, avec sa transformation et sa déformation. */
+    private fun drawPatch(c: Canvas, p: Project, src: Layer, frame: Int) {
+        val t = src.transformAt(frame)
+        val alpha = src.opacity * t.alpha
+        if (alpha <= 0.01f) return
+        p.layerMatrix(src, frame, m)
+        val sc = if (alpha < 0.999f) c.saveLayerAlpha(null, (alpha * 255).toInt()) else c.save()
+        c.concat(m)
+        partMode = if (src.patchLine) PART_LINE else PART_FILL
+        drawRaw(c, p, src, frame, null, 1f)
+        partMode = PART_ALL
+        c.restoreToCount(sc)
+    }
+
+    /** Partie dessinée : tout, aplats seuls (raccord) ou traits seuls (trait isolé, pelure en contour). */
+    var partMode = PART_ALL
 
     /** Masque de découpe : le calque n'apparaît que là où le calque du dessous a du contenu. */
     private fun drawClipped(c: Canvas, p: Project, layer: Layer, below: Layer, frame: Int) {
@@ -201,9 +226,10 @@ class Renderer {
                 c.drawBitmap(b, null, layerImageRect(layer, b, p, dst), bmpPaint)
             }
             LayerType.VECTOR -> {
-                val key = layer.keyAt(frame) ?: return
-                val d = layer.drawings[key] ?: return
+                val d = p.drawingFor(layer, frame) ?: return
+                val key = (p.layerById(layer.syncWith) ?: layer).keyAt(frame) ?: frame
                 elapsed = (frame - key) / p.fps.toFloat()
+                val deform = layer.deformer?.let { Deformers.at(it, frame) }
                 val def = if (layer.bones.isNotEmpty() && layer.boneKeys.isNotEmpty()) {
                     val ang = layer.boneAnglesAt(frame)
                     if (ang.any { it != 0f }) BoneDeformer(layer.bones, ang) else null
@@ -213,6 +239,7 @@ class Renderer {
                 for (art in 0..3) for (s in d.strokes) {
                     if (s.art != art) continue
                     var st = def?.apply(s) ?: s
+                    if (deform != null) st = deform(st)
                     if (wave != null) st = wave.apply(st)
                     drawStroke(c, st, tint, alphaMul)
                 }
@@ -305,11 +332,11 @@ class Renderer {
 
     fun drawStroke(c: Canvas, s: Stroke, tint: Int?, alphaMul: Float) {
         when (s.kind) {
-            ShapeKind.TEXT -> { drawText(c, s, tint, alphaMul); return }
+            ShapeKind.TEXT -> { if (partMode != PART_FILL) drawText(c, s, tint, alphaMul); return }
             else -> {}
         }
-        s.fillColor?.let { fc -> drawFill(c, s, fc, tint, alphaMul) }
-        if (!s.hasLine) return
+        if (partMode != PART_LINE) s.fillColor?.let { fc -> drawFill(c, s, fc, tint, alphaMul) }
+        if (!s.hasLine || partMode == PART_FILL) return
         if (s.invisible) {
             // Trait invisible : jamais rendu au film ; repère pointillé dans l'éditeur
             if (showInvisible && tint == null) {
@@ -553,6 +580,9 @@ class Renderer {
 
     companion object {
         const val ONION_PREV = 0xFFE53935.toInt()
+        const val PART_ALL = 0
+        const val PART_FILL = 1
+        const val PART_LINE = 2
         const val ONION_NEXT = 0xFF43A047.toInt()
     }
 }

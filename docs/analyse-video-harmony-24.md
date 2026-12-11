@@ -55,7 +55,7 @@ Légende : ✅ présent · 🆕 ajouté en 2.6, 2.7, 2.8 ou 2.9 · 🟡 partiel 
 | Pantins, *pegs*, pivots | ✅ | Parent, pivot, clés interpolées, limites de rotation. |
 | Os et cinématique inverse | ✅ | Os, IK, contrôleurs, limites anatomiques. |
 | Déformeur tenant compte des trous | 🟡 | Pour les images : poids calculés en suivant la forme ; pour les traits vectoriels, liaison rigide ou pondérée classique. |
-| Courbes et enveloppes de déformation | 🆕 2.9 🟡 | Enveloppe 3 × 3 sur la sélection (Lasso › Enveloppe). Modification du dessin, pas encore animable dans le temps ; pas de déformeur en courbe le long d'une chaîne. |
+| Courbes et enveloppes de déformation | 🆕 3.0 ✅ | Enveloppe 3 × 3 et courbe de Bézier posées sur un calque, animées par clés et enregistrées (Transfo. › Enveloppe animée / Courbe animée). Enveloppe ponctuelle sur la sélection depuis 2.9. Pas de chaîne de plusieurs courbes. |
 | Substitution de dessins | ✅ | |
 | Lip-sync automatique | ✅ | Bouches A à X, détection d'après le son. |
 | *Master controllers* (interpolation de poses de tête) | 🆕 2.7 | « Mélanger des poses » : 2 à 4 poses enregistrées, un curseur interpole transformations et os ; le dessin bascule à mi-chemin. En 2.8, les curseurs sont enregistrés dans le projet. |
@@ -78,9 +78,10 @@ Réalisées en 2.8 : curseurs de poses enregistrés, trait invisible, étalonnag
 
 Réalisées en 2.9 : étalonnage visible dans l'éditeur, enveloppe de déformation, axe de symétrie incliné, modèle de nom de fichier, grains de pinceau importés (gardés dans les pinceaux enregistrés).
 
+Réalisées en 3.0 : enveloppe animable et déformeur en courbe sur un calque, avec clés dans le temps (voir aussi [analyse-video-rigging.md](analyse-video-rigging.md)).
+
 Suivantes (à valider) :
-1. **Enveloppe animable** : poser des clés de déformation dans le temps (comme les effets).
-2. **Déformeur en courbe** le long d'une chaîne de points (bras, queue, cheveux).
-3. **Vue de dessus / de côté** de la scène multiplan.
-4. **Texture de papier** sur la feuille (grain visible sous le trait et la couleur).
-5. **Export par lot** de plusieurs formats en une fois (16:9, 9:16, 1:1).
+1. **Vue de dessus / de côté** de la scène multiplan.
+2. **Texture de papier** sur la feuille (grain visible sous le trait et la couleur).
+3. **Export par lot** de plusieurs formats en une fois (16:9, 9:16, 1:1).
+4. **Transformation statique** : décaler un calque une fois pour toutes sans toucher à son animation.

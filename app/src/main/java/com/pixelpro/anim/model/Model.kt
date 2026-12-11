@@ -534,6 +534,32 @@ data class ColorGrade(
     }
 }
 
+/**
+ * Déformeur animable d'un calque : enveloppe 3 × 3 (18 valeurs) ou courbe de Bézier (8 valeurs).
+ * `rest` = position de repos (aucune déformation) ; `keys` = positions clés, interpolées entre elles.
+ */
+class Deformer(val kind: Int, val rest: FloatArray, val keys: TreeMap<Int, FloatArray> = TreeMap()) {
+    fun pointsAt(frame: Int): FloatArray {
+        if (keys.isEmpty()) return rest
+        val a = keys.floorEntry(frame)
+        val b = keys.ceilingEntry(frame)
+        if (a == null) return b!!.value
+        if (b == null || a.key == b.key) return a.value
+        val t = (frame - a.key).toFloat() / (b.key - a.key)
+        return FloatArray(rest.size) { a.value[it] + (b.value[it] - a.value[it]) * t }
+    }
+
+    fun isRest(p: FloatArray) = p.indices.all { kotlin.math.abs(p[it] - rest[it]) < 1e-3f }
+
+    fun copy() = Deformer(kind, rest.copyOf(), TreeMap<Int, FloatArray>().apply { for ((k, v) in this@Deformer.keys) put(k, v.copyOf()) })
+
+    companion object {
+        const val ENVELOPE = 0
+        const val CURVE = 1
+        val NAMES = arrayOf("Enveloppe", "Courbe")
+    }
+}
+
 /** Pose enregistrable : transformations, angles des os et nom du dessin exposé, par nom de calque. */
 data class PoseData(
     val transforms: Map<String, Transform> = emptyMap(),
@@ -628,6 +654,20 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
     /** Personnage d'origine (bibliothèque) : identifiant, et vrai pour le calque racine du personnage. */
     var sourceCharacter: String? = null
     var characterRoot = false
+    /**
+     * Raccord automatique : après le calque `patchOnto`, on redessine par-dessus la couleur de ce calque
+     * (auto-patch : masque la jointure d'une articulation) ou seulement son trait (`patchLine`, trait isolé).
+     */
+    var patchOnto: String? = null
+    var patchLine = false
+    /** Calque synchronisé : expose le dessin de même nom que le calque `syncWith` (mâchoire ↔ bouche). */
+    var syncWith: String? = null
+    /** Calque cloné : partage la bibliothèque de dessins du calque `cloneOf` (minutage indépendant). */
+    var cloneOf: String? = null
+    /** Calque source d'un clone (lien rétabli après chargement ou copie). */
+    var cloneSource: Layer? = null
+    /** Déformeur animable (enveloppe ou courbe), ou null. */
+    var deformer: Deformer? = null
 
     fun clampRotation(t: Transform): Transform {
         val lo = rotMin; val hi = rotMax
@@ -692,6 +732,7 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
     fun pool(): List<Drawing> {
         val seen = IdentityHashMap<Drawing, Boolean>()
         val out = ArrayList<Drawing>()
+        cloneSource?.let { src -> for (d in src.pool()) if (seen.put(d, true) == null) out.add(d) }
         for (d in drawings.values) if (seen.put(d, true) == null) out.add(d)
         for (d in reserve) if (seen.put(d, true) == null) out.add(d)
         return out
@@ -715,14 +756,15 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
     }
 
     /** Copie profonde ; les dessins partagés le restent dans la copie. */
-    fun deepCopy(keepId: Boolean = true): Layer {
+    fun deepCopy(keepId: Boolean = true, map: IdentityHashMap<Drawing, Drawing> = IdentityHashMap()): Layer {
         val l = Layer(name, type, if (keepId) id else newId())
         l.visible = visible; l.opacity = opacity; l.locked = locked
         l.parentId = parentId; l.pivotX = pivotX; l.pivotY = pivotY; l.depth = depth
         l.rotMin = rotMin; l.rotMax = rotMax; l.sourceCharacter = sourceCharacter; l.characterRoot = characterRoot
         l.blend = blend; l.clip = clip; l.clipInvert = clipInvert; l.effects = effects; l.particles = particles
         l.effectKeys = TreeMap(effectKeys)
-        val map = IdentityHashMap<Drawing, Drawing>()
+        l.patchOnto = patchOnto; l.patchLine = patchLine; l.syncWith = syncWith; l.cloneOf = cloneOf
+        l.deformer = deformer?.copy()
         val d = TreeMap<Int, Drawing>()
         for ((k, v) in drawings) d[k] = map.getOrPut(v) { v.copy() }
         l.reserve = reserve.map { r -> map.getOrPut(r) { r.copy() } }.toMutableList()
@@ -803,6 +845,22 @@ class Project(
         }
 
     fun layerById(id: String?): Layer? = if (id == null) null else layers.firstOrNull { it.id == id }
+
+    /** Rétablit le lien des calques clonés (source absente : le clone devient un calque ordinaire). */
+    fun relinkClones() {
+        for (l in layers) {
+            val src = layerById(l.cloneOf)?.takeIf { it !== l && it.cloneOf == null }
+            l.cloneSource = src
+            if (src == null) l.cloneOf = null
+        }
+    }
+
+    /** Dessin exposé d'un calque à cette image (calque synchronisé : dessin de même nom que son modèle). */
+    fun drawingFor(l: Layer, frame: Int): Drawing? {
+        val m = layerById(l.syncWith)?.takeIf { it !== l } ?: return l.drawingAt(frame)
+        val n = m.drawingAt(frame)?.name ?: return null
+        return l.pool().firstOrNull { it.name == n } ?: l.drawingAt(frame)
+    }
     val camera: Layer? get() = layers.firstOrNull { it.type == LayerType.CAMERA }
 
     private fun localMatrix(layer: Layer, frame: Int, out: Matrix, depth: Float = 1f): Matrix {
@@ -879,7 +937,10 @@ class Project(
         p.background = background
         p.characterId = characterId
         p.notes = notes
-        layers.forEach { p.layers.add(it.deepCopy()) }
+        val shared = IdentityHashMap<Drawing, Drawing>()
+        layers.forEach { p.layers.add(it.deepCopy(map = shared)) }
+        // Table de copie commune : un dessin partagé par un clone et sa source reste partagé
+        p.relinkClones()
         p.palette.addAll(palette)
         p.markers = TreeMap(markers)
         audioTracks.forEach { p.audioTracks.add(it.copy()) }

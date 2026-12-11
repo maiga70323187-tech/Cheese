@@ -138,6 +138,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         editor.pressureFx = prefs.getInt("pressureFx", 0).coerceIn(0, 2)
         editor.speedPressure = prefs.getBoolean("speedPressure", false)
         editor.gradePreview = prefs.getBoolean("gradePreview", true)
+        editor.onionOutline = prefs.getBoolean("onionOutline", false)
         timelineVisible = prefs.getBoolean("timelineVisible2", false)
         refVisible = prefs.getBoolean("refVisible", false)
         refMode = prefs.getInt("refMode", 0)
@@ -157,6 +158,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .putInt("pressureFx", editor.pressureFx)
             .putBoolean("speedPressure", editor.speedPressure)
             .putBoolean("gradePreview", editor.gradePreview)
+            .putBoolean("onionOutline", editor.onionOutline)
             .putBoolean("timelineVisible2", timelineVisible)
             .putBoolean("refVisible", refVisible)
             .putInt("refMode", refMode)
@@ -539,7 +541,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
     /** Options propres à l'outil actif (sélection, styles, remplissage, pivot…), dans la pastille flottante. */
     private fun refreshContext() {
         val key = "${editor.eraserWhole}|${editor.boneAdjust}|${editor.currentArt}|${editor.layer?.bones?.size}|${editor.pointEdit}|${editor.boneIK}|${editor.motionPath != null}|${editor.selection.size}|${editor.boneAnimate}|${editor.tool}|${editor.hasSelection()}|${editor.clipboard.size}|${editor.brushStyle}|${editor.fillType}|" +
-            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}|$fullscreen|${editor.symmetry}|${editor.fillMode}|${editor.symAxisEdit}|${editor.pressureFx}|${editor.speedPressure}|${editor.invisibleLine}|${editor.symAngle}|${editor.envelope != null}|${editor.brushGrain}"
+            "${editor.fillGap}|${editor.pivotMode}|${editor.layer?.type}|${editor.color2}|$fullscreen|${editor.symmetry}|${editor.fillMode}|${editor.symAxisEdit}|${editor.pressureFx}|${editor.speedPressure}|${editor.invisibleLine}|${editor.symAngle}|${editor.envelope != null}|${editor.brushGrain}|${editor.layer?.deformer != null}"
         if (key == contextKey) return
         contextKey = key
         val bar = contextBar ?: return
@@ -694,6 +696,21 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                 }
                 add("Éditer la clé…") { dialogs.showKeyEditor() }
                 add("Suppr. clé") { if (!editor.deleteTransformKey()) toast("Pas de clé de transformation sur cette image (◆)") }
+                if (editor.layer?.type == LayerType.VECTOR) {
+                    val df = editor.layer?.deformer
+                    if (df == null) {
+                        add("Enveloppe animée", "Grille de 9 poignées pour déformer le calque dans le temps", "grid") {
+                            if (editor.createDeformer(com.pixelpro.anim.model.Deformer.ENVELOPE)) toast("Tirez les poignées vertes : chaque geste pose une clé sur l'image") else notEditable()
+                        }
+                        add("Courbe animée", "Plier le calque le long d'une courbe (sourcil, bras, queue)", "axis") {
+                            if (editor.createDeformer(com.pixelpro.anim.model.Deformer.CURVE)) toast("Tirez les 4 poignées vertes de la courbe : chaque geste pose une clé") else notEditable()
+                        }
+                    } else {
+                        add("Déformeur : repos ici", "Clé de repos sur cette image") { editor.restDeformerKey() }
+                        add("Suppr. clé du déformeur") { if (!editor.deleteDeformerKey()) toast("Pas de clé de déformation sur cette image (poignées pleines = clé)") }
+                        add("Retirer le déformeur", icon = "trash") { editor.removeDeformer(); toast("Déformeur retiré") }
+                    }
+                }
                 if (editor.motionPath != null) add("〰 Suivre le chemin…") { dialogs.showFollowPath() }
                 add("Caméra", icon = "camera") { cameraAction() }
             }
@@ -1117,6 +1134,8 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         }
         marks.check(9100 + editor.onionMarks)
         box.addView(marks)
+        val outline = CheckBox(this).apply { text = "Pelure en contour (traits seuls, plus lisible)"; isChecked = editor.onionOutline }
+        box.addView(outline)
         val stylus = CheckBox(this).apply {
             text = "Stylet uniquement : le doigt déplace la vue (anti-paume)"
             isChecked = editor.stylusOnly
@@ -1130,6 +1149,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                 editor.onionPrev = prev
                 editor.onionNext = next
                 editor.onionMarks = (marks.checkedRadioButtonId - 9100).coerceIn(0, 2)
+                editor.onionOutline = outline.isChecked
                 editor.stylusOnly = stylus.isChecked
                 savePrefs()
                 editor.notifyChanged()
@@ -1241,6 +1261,13 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         actions += "✏️  Renommer" to { showRenameLayer(i) }
         actions += "🌓  Opacité (${(l.opacity * 100).roundToInt()} %)" to { showLayerOpacity(i) }
         if (l.type != LayerType.CAMERA) actions += "⧉  Dupliquer le calque" to { editor.duplicateLayer(i) }
+        if (l.type == LayerType.VECTOR) {
+            if (l.cloneSource == null) actions += "🔗  Cloner (dessins partagés : mains gauche/droite)" to {
+                if (editor.cloneLayer(i)) toast("Clone créé : un dessin ajouté ou modifié vaut pour les deux calques ; placez-le avec l'outil Transformer")
+            } else actions += "🔗  Détacher le clone (source : ${l.cloneSource?.name})" to { if (editor.detachClone(l)) toast("Le calque a maintenant sa propre copie des dessins") }
+            actions += "🔄  Synchroniser avec un calque…" + (editor.project.layerById(l.syncWith)?.let { " (${it.name})" } ?: "") to { showSyncLayer(l) }
+            actions += "🩹  Raccord automatique…" + (editor.project.layerById(l.patchOnto)?.let { " (sur ${it.name})" } ?: "") to { showPatch(l) }
+        }
         if (l.type != LayerType.CAMERA) actions += "📚  Ajouter à la bibliothèque (avec son rig)…" to { dialogs.saveLayerToLibrary(i) }
         actions += "⬆️  Monter (passer devant)" to { if (!editor.moveLayer(i, 1)) toast("Déjà au premier plan") }
         actions += "⬇️  Descendre (passer derrière)" to { if (!editor.moveLayer(i, -1)) toast("Déjà à l'arrière-plan") }
@@ -1259,6 +1286,54 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .setTitle(l.name)
             .setItems(actions.map { it.first }.toTypedArray()) { _, w -> actions[w].second() }
             .show()
+    }
+
+    private fun otherDrawingLayers(l: com.pixelpro.anim.model.Layer) =
+        editor.project.layers.filter { it !== l && it.type == LayerType.VECTOR }
+
+    /** Synchronisation (mâchoire ↔ bouche) : même dessin par nom, image par image. */
+    private fun showSyncLayer(l: com.pixelpro.anim.model.Layer) {
+        val others = otherDrawingLayers(l)
+        val names = listOf("Aucun (désynchroniser)") + others.map { it.name }
+        val cur = others.indexOfFirst { it.id == l.syncWith } + 1
+        AlertDialog.Builder(this).setTitle("Synchroniser « ${l.name} » avec…")
+            .setSingleChoiceItems(names.toTypedArray(), cur) { d, w ->
+                d.dismiss()
+                val m = others.getOrNull(w - 1)
+                val n = editor.syncLayer(l, m)
+                toast(if (m == null) "Calque désynchronisé" else "Synchronisé sur « ${m.name} »" + (if (n > 0) " : $n dessins créés (même nom), retouchez-les image par image" else ""))
+            }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    /** Raccord automatique : couleur de ce calque par-dessus un autre (articulation), ou trait isolé. */
+    private fun showPatch(l: com.pixelpro.anim.model.Layer) {
+        val others = otherDrawingLayers(l)
+        val (scroll, box) = dialogBox()
+        box.addView(TextView(this).apply {
+            setTextColor(TEXT_DIM); textSize = 12.5f
+            text = "Couleur : les aplats de « ${l.name} » sont redessinés juste au-dessus du calque choisi et masquent son trait à la jointure (articulations rondes).\n" +
+                "Trait seul : seul le trait de « ${l.name} » repasse au-dessus (ex. contour des yeux par-dessus les pupilles)."
+        })
+        val kind = android.widget.RadioGroup(this).apply {
+            addView(android.widget.RadioButton(this@MainActivity).apply { id = 9301; text = "Couleur (raccord d'articulation)" })
+            addView(android.widget.RadioButton(this@MainActivity).apply { id = 9302; text = "Trait seul (trait isolé)" })
+            check(if (l.patchLine) 9302 else 9301)
+        }
+        box.addView(kind)
+        box.addView(label("Par-dessus le calque"))
+        val group = android.widget.RadioGroup(this)
+        group.addView(android.widget.RadioButton(this).apply { id = 9400; text = "Aucun (pas de raccord)" })
+        others.forEachIndexed { k, o -> group.addView(android.widget.RadioButton(this).apply { id = 9401 + k; text = o.name }) }
+        group.check(9401 + others.indexOfFirst { it.id == l.patchOnto }.let { if (it < 0) -1 else it })
+        box.addView(group)
+        AlertDialog.Builder(this).setTitle("Raccord automatique").setView(scroll)
+            .setPositiveButton("OK") { _, _ ->
+                val t = others.getOrNull(group.checkedRadioButtonId - 9401)
+                editor.setPatch(l, t, kind.checkedRadioButtonId == 9302)
+                toast(if (t == null) "Raccord retiré" else "Raccord posé sur « ${t.name} »")
+            }
+            .setNegativeButton("Annuler", null).show()
     }
 
     private fun showRenameLayer(i: Int) {

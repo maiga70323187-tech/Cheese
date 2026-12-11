@@ -127,6 +127,35 @@ class UiScreenshotTest {
 
     @Test
     @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
+    fun v30Workflow() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        ShadowDialog.getLatestDialog()?.dismiss()
+        idle()
+        val root = a.window.decorView
+        val cv = find(root, CanvasView::class.java)!!
+        val e = a.editor
+        cv.draw(Canvas(Bitmap.createBitmap(cv.width, cv.height, Bitmap.Config.ARGB_8888)))
+        val p = e.project
+        val W = p.width.toFloat(); val H = p.height.toFloat()
+        // Un bras (forme pleine cerclée) plié par un déformeur courbe animé
+        val d = e.drawingForEdit()!!
+        d.strokes.add(com.pixelpro.anim.model.Stroke(com.pixelpro.anim.model.ShapeKind.RECT,
+            floatArrayOf(W * 0.15f, H * 0.46f, W * 0.85f, H * 0.56f), null, 0xFF14213D.toInt(), 6f, fillColor = 0xFFFFB300.toInt()))
+        d.strokes.add(com.pixelpro.anim.model.Stroke(com.pixelpro.anim.model.ShapeKind.ELLIPSE,
+            floatArrayOf(W * 0.47f, H * 0.47f, W * 0.53f, H * 0.55f), null, 0xFF1F6FEB.toInt(), 5f))
+        e.tool = com.pixelpro.anim.editor.Tool.TRANSFORM
+        assertTrue(e.createDeformer(com.pixelpro.anim.model.Deformer.CURVE))
+        val def = e.layer!!.deformer!!
+        e.checkpoint()
+        e.moveDeformerPoint(1, def.rest[2], def.rest[3] - H * 0.22f)
+        e.moveDeformerPoint(2, def.rest[4], def.rest[5] - H * 0.22f)
+        e.onionOutline = true
+        e.notifyChanged(); idle()
+        snapshot(a, "ui_v30_rig.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
     fun advancedWorkflow() {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         ShadowDialog.getLatestDialog()?.dismiss()

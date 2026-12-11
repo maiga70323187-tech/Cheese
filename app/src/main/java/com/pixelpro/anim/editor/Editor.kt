@@ -123,6 +123,8 @@ class Editor(initial: Project) {
     var symAngle = 0f
     /** Montre l'étalonnage du film dans l'éditeur. */
     var gradePreview = true
+    /** Pelure d'oignon en contour coloré (traits seuls). */
+    var onionOutline = false
 
     /** Incline l'axe de symétrie (−90° à 90°), aimanté à 0° et ±45°. */
     fun setSymmetryAngle(deg: Float) {
@@ -235,10 +237,17 @@ class Editor(initial: Project) {
     fun drawingForEdit(): Drawing? {
         val l = layer ?: return null
         if (l.type != LayerType.VECTOR || l.locked) return null
-        l.drawingAt(frame)?.let { return it }
+        project.drawingFor(l, frame)?.let { return it }
         val d = Drawing(l.nextDrawingName())
         l.drawings[frame] = d
+        shareWithClones(l, d)
         return d
+    }
+
+    /** Un nouveau dessin d'un clone rejoint la bibliothèque commune (visible depuis la source). */
+    private fun shareWithClones(l: Layer, d: Drawing) {
+        val src = l.cloneSource ?: return
+        if (src.pool().none { it === d }) src.reserve.add(d)
     }
 
     fun isLayerEditable(): Boolean {
@@ -258,6 +267,7 @@ class Editor(initial: Project) {
         val src = l.drawingAt(f)
         val name = l.nextDrawingName()
         l.drawings[f] = if (duplicate && src != null) src.copy(name).also { it.mark = 0 } else Drawing(name)
+        shareWithClones(l, l.drawings.getValue(f))
         if (f >= project.frameCount) project.frameCount = f + 1
         frame = f
         clearSelection()
@@ -1107,7 +1117,16 @@ class Editor(initial: Project) {
         if (i !in project.layers.indices) return false
         checkpoint()
         val removed = project.layers.removeAt(i)
-        project.layers.forEach { if (it.parentId == removed.id) it.parentId = removed.parentId }
+        project.layers.forEach {
+            if (it.parentId == removed.id) it.parentId = removed.parentId
+            if (it.patchOnto == removed.id) it.patchOnto = null
+            if (it.syncWith == removed.id) it.syncWith = null
+        }
+        // Les clones d'un calque supprimé gardent leurs dessins et deviennent indépendants
+        for (l in project.layers) if (l.cloneSource === removed) {
+            removed.pool().forEach { d -> if (l.pool().none { it === d }) l.reserve.add(d) }
+        }
+        project.relinkClones()
         clampSelection()
         clearSelection()
         notifyChanged()
@@ -1118,11 +1137,128 @@ class Editor(initial: Project) {
         val src = project.layers.getOrNull(i) ?: return
         if (src.type == LayerType.CAMERA) return
         checkpoint()
-        val c = src.deepCopy(keepId = false)
+        val map = java.util.IdentityHashMap<Drawing, Drawing>()
+        val c = src.deepCopy(keepId = false, map = map)
+        src.cloneSource?.let { cs -> cs.pool().forEach { d -> if (!map.containsKey(d)) c.reserve.add(d.copy()) } }
+        c.cloneOf = null; c.cloneSource = null
         c.name = src.name + " copie"
         project.layers.add(i + 1, c)
         layerIndex = i + 1
         notifyChanged()
+    }
+
+    // ---------- Rigging : clones, synchronisation, raccords, déformeurs ----------
+
+    /**
+     * Clone le calque : même bibliothèque de dessins (un dessin modifié ou ajouté vaut pour les deux),
+     * minutage et transformations indépendants. Idéal pour les mains gauche et droite.
+     */
+    fun cloneLayer(i: Int): Boolean {
+        val l0 = project.layers.getOrNull(i) ?: return false
+        if (l0.type != LayerType.VECTOR) return false
+        val src = l0.cloneSource ?: l0
+        checkpoint()
+        val c = Layer(l0.name + " (clone)", LayerType.VECTOR)
+        c.drawings = java.util.TreeMap(l0.drawings)
+        c.transforms = java.util.TreeMap(l0.transforms)
+        c.parentId = l0.parentId; c.pivotX = l0.pivotX; c.pivotY = l0.pivotY; c.opacity = l0.opacity; c.depth = l0.depth
+        c.cloneOf = src.id
+        project.layers.add(i + 1, c)
+        project.relinkClones()
+        layerIndex = i + 1
+        notifyChanged()
+        return true
+    }
+
+    /** Détache un clone : il garde une copie de la bibliothèque et devient indépendant. */
+    fun detachClone(l: Layer): Boolean {
+        val src = l.cloneSource ?: return false
+        checkpoint()
+        val l2 = project.layerById(l.id) ?: return false
+        val src2 = project.layerById(src.id) ?: return false
+        val map = java.util.IdentityHashMap<Drawing, Drawing>()
+        for (k in l2.drawings.keys.toList()) l2.drawings[k] = map.getOrPut(l2.drawings.getValue(k)) { l2.drawings.getValue(k).copy() }
+        src2.pool().forEach { d -> if (!map.containsKey(d)) l2.reserve.add(d.copy()) }
+        l2.cloneOf = null; l2.cloneSource = null
+        notifyChanged()
+        return true
+    }
+
+    /**
+     * Synchronise le calque `l` sur `master` (mâchoire ↔ bouche) : à chaque image, il montre son dessin
+     * qui porte le même nom que celui du modèle. Les dessins manquants sont créés (copie du dessin courant).
+     * Renvoie le nombre de dessins créés.
+     */
+    fun syncLayer(l: Layer, master: Layer?): Int {
+        checkpoint()
+        if (master == null || master === l) { l.syncWith = null; notifyChanged(); return 0 }
+        val base = l.drawingAt(frame) ?: l.pool().firstOrNull() ?: Drawing("1")
+        var n = 0
+        for (md in master.pool()) {
+            if (md.name.isEmpty() || l.pool().any { it.name == md.name }) continue
+            val d = base.copy(md.name).also { it.mark = 0 }
+            l.reserve.add(d); shareWithClones(l, d); n++
+        }
+        l.syncWith = master.id
+        notifyChanged()
+        return n
+    }
+
+    /** Raccord automatique : couleur (ou trait seul) de `l` redessinée par-dessus `target`. */
+    fun setPatch(l: Layer, target: Layer?, lineOnly: Boolean) {
+        checkpoint()
+        l.patchOnto = target?.takeIf { it !== l }?.id
+        l.patchLine = lineOnly
+        notifyChanged()
+    }
+
+    /** Pose un déformeur animable sur le calque actif, ajusté à ses dessins. */
+    fun createDeformer(kind: Int): Boolean {
+        val l = layer ?: return false
+        if (l.type != LayerType.VECTOR || l.locked) return false
+        var b: android.graphics.RectF? = null
+        for (d in l.pool()) for (st in d.strokes) { val r = st.bounds(); if (b == null) b = android.graphics.RectF(r) else b.union(r) }
+        val bounds = b ?: return false
+        checkpoint()
+        l.deformer = com.pixelpro.anim.engine.Deformers.create(kind, bounds)
+        notifyChanged()
+        return true
+    }
+
+    fun removeDeformer(): Boolean {
+        val l = layer ?: return false
+        if (l.deformer == null) return false
+        checkpoint()
+        l.deformer = null
+        notifyChanged()
+        return true
+    }
+
+    /** Déplace un point du déformeur : pose (ou modifie) la clé de l'image courante. Appeler checkpoint() avant le geste. */
+    fun moveDeformerPoint(i: Int, x: Float, y: Float) {
+        val d = layer?.deformer ?: return
+        if (i < 0 || 2 * i + 1 >= d.rest.size) return
+        val pts = d.keys[frame] ?: d.pointsAt(frame).copyOf().also { d.keys[frame] = it }
+        pts[2 * i] = x; pts[2 * i + 1] = y
+        notifyChanged()
+    }
+
+    /** Remet le déformeur au repos sur l'image courante (clé de repos). */
+    fun restDeformerKey(): Boolean {
+        val d = layer?.deformer ?: return false
+        checkpoint()
+        layer!!.deformer!!.keys[frame] = d.rest.copyOf()
+        notifyChanged()
+        return true
+    }
+
+    fun deleteDeformerKey(): Boolean {
+        val d = layer?.deformer ?: return false
+        if (!d.keys.containsKey(frame)) return false
+        checkpoint()
+        layer!!.deformer!!.keys.remove(frame)
+        notifyChanged()
+        return true
     }
 
     fun moveLayer(i: Int, dir: Int): Boolean {

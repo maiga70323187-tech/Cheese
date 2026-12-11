@@ -1,4 +1,4 @@
-# Couverture du cahier des charges (version 2.9.0)
+# Couverture du cahier des charges (version 3.0.0)
 
 **Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
 **Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
@@ -12,7 +12,7 @@
 ## Synthèse
 
 - **Couvert** : les 10 grandes capacités sauf deux (compositing nodal complet, 3D), sous une forme adaptée au téléphone.
-- **Tests** : 79 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
+- **Tests** : 87 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
 - **À valider sur appareil réel** : l'export MP4, l'intégration du son dans le MP4 et la lecture du son. Ils reposent sur les encodeurs matériels.
 
 ## I. Les dix grandes capacités
@@ -257,3 +257,18 @@ Fonctions repérées dans la vidéo de présentation de Harmony 24 (analyse comp
 | Outil Couper (mise au propre) | ✅ | Coupe au croisement le plus proche, formes fermées comprises, remplissage conservé (v2.7) |
 | Vue de référence | ✅ | Image modèle ou palette, flottante, pipette au toucher (v2.7) |
 | Interpolation de poses (*master controller*) | ✅ partiel | 2 à 4 poses, transformations et os interpolés, dessin à mi-chemin ; curseur non enregistré dans le projet (v2.7) |
+
+## Apports du tutoriel de *rigging* (v3.0)
+
+Fonctions repérées dans un tutoriel vidéo sur le montage d'un personnage découpé (analyse : [analyse-video-rigging.md](analyse-video-rigging.md)).
+
+| Fonction | État | Réalisation |
+|---|---|---|
+| Déformeurs enveloppe et courbe animés | ✅ | Posés sur un calque vectoriel, clés par image, interpolation, enregistrement |
+| Raccord automatique (*auto-patch*) | ✅ | Couleur d'un calque redessinée sur un autre ; option trait seul (isolement du trait) |
+| Calques synchronisés | ✅ | Suivi du dessin d'un calque maître par nom (bouche / mâchoire) |
+| Calques clones | ✅ | Bibliothèque de dessins partagée, transformations propres ; conservé à l'annulation et à l'enregistrement |
+| Pivot au centre des articulations | ✅ | Aimantation au centre d'un cercle (calque, parent, enfants) |
+| Pelure en contour | ✅ | Images voisines en traits seuls |
+| Vue nodale, fonds (*backdrops*), groupes | ⛔ | Remplacés par la hiérarchie et les propriétés des calques |
+| Transformation statique | 🟡 | Non réalisée ; contournement : clé sur toute la durée |
