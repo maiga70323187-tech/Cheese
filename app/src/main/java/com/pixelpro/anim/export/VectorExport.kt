@@ -39,7 +39,7 @@ object SvgExporter {
         val m = Matrix()
         val v = FloatArray(9)
         for (l in p.layers) {
-            if (!l.visible || l.type == LayerType.CAMERA) continue
+            if (!l.visible || l.guide || l.type == LayerType.CAMERA) continue
             if (l.type == LayerType.PARTICLES) { sb.append("<!-- particules « ${esc(l.name)} » non exportées en SVG -->\n"); continue }
             p.layerMatrix(l, frame, m)
             m.getValues(v)

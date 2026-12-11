@@ -1,4 +1,4 @@
-# Couverture du cahier des charges (version 3.0.0)
+# Couverture du cahier des charges (version 3.1.0)
 
 **Référence** : « Toon Boom Harmony 27.1 Premium — Inventaire des fonctionnalités » (rubriques 01 à 32).
 **Application** : PixelPro Anim pour Android. C'est une réimplémentation fonctionnelle originale, sans code, ressource ni format Toon Boom.
@@ -12,7 +12,7 @@
 ## Synthèse
 
 - **Couvert** : les 10 grandes capacités sauf deux (compositing nodal complet, 3D), sous une forme adaptée au téléphone.
-- **Tests** : 87 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
+- **Tests** : 92 tests automatiques. Ils couvrent le modèle, le rendu, la timeline, la sélection, la peinture, les os et l'IK, le morphing, les particules, les exports GIF, SVG, PDF et WAV, les raccourcis clavier et des parcours d'interface simulés au doigt.
 - **À valider sur appareil réel** : l'export MP4, l'intégration du son dans le MP4 et la lecture du son. Ils reposent sur les encodeurs matériels.
 
 ## I. Les dix grandes capacités
@@ -272,3 +272,12 @@ Fonctions repérées dans un tutoriel vidéo sur le montage d'un personnage déc
 | Pelure en contour | ✅ | Images voisines en traits seuls |
 | Vue nodale, fonds (*backdrops*), groupes | ⛔ | Remplacés par la hiérarchie et les propriétés des calques |
 | Transformation statique | 🟡 | Non réalisée ; contournement : clé sur toute la durée |
+
+## Précision et calque (v3.1)
+
+| Fonction | État | Réalisation |
+|---|---|---|
+| Zoom jusqu'au pixel | ✅ | 3 % à 6 400 %, niveaux exacts (100 % = pixel pour pixel), images sans flou à fort zoom, grille des pixels dès 800 % |
+| Crayon pixel | ✅ | Points calés au centre des pixels, tracé de Bresenham, carrés nets sans anticrénelage |
+| Gomme au pixel près | ✅ | Taille 1, trace continue ; carré exact avec le crayon pixel, pixels isolés conservés |
+| Papier calque | ✅ | Import dédié : modèle estompé, verrouillé, jamais exporté ; calque d'encrage créé au-dessus |

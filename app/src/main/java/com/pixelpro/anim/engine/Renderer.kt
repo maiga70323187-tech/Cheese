@@ -12,6 +12,7 @@ import android.graphics.LinearGradient
 import android.graphics.MaskFilter
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
@@ -50,6 +51,10 @@ class Renderer {
         var drawBackground: Boolean = true,
         /** Pelure d'oignon en contour coloré (traits seuls, sans les aplats). */
         var onionOutline: Boolean = false,
+        /** Calques guides (papier calque) : affichés dans l'éditeur seulement. */
+        var showGuides: Boolean = false,
+        /** Images sans lissage (pixels nets quand la vue est très agrandie). */
+        var pixelated: Boolean = false,
     ) {
         companion object {
             /** onionLayer = ALL : table lumineuse (pelure d'oignon sur tous les calques). */
@@ -83,10 +88,12 @@ class Renderer {
             fill.color = p.background
             c.drawRect(0f, 0f, p.width.toFloat(), p.height.toFloat(), fill)
         }
+        bmpPaint.isFilterBitmap = !opt.pixelated
+        bmpPaint.isAntiAlias = !opt.pixelated
         var lastDrawn: Layer? = null
         for (i in p.layers.indices) {
             val layer = p.layers[i]
-            if (!layer.visible || layer.type == LayerType.CAMERA) continue
+            if (!layer.visible || layer.type == LayerType.CAMERA || (layer.guide && !opt.showGuides)) continue
             if (opt.onion && (i == opt.onionLayer || opt.onionLayer == Options.ALL) && layer.type == LayerType.VECTOR) {
                 partMode = if (opt.onionOutline) PART_LINE else PART_ALL
                 drawOnion(c, p, layer, frame, opt)
@@ -330,6 +337,28 @@ class Renderer {
         for (s in d.strokes) drawStroke(c, s, tint, 1f)
     }
 
+    private val pixPath = Path()
+    private val pixPaint = Paint().apply { style = Paint.Style.FILL; isAntiAlias = false }
+
+    /**
+     * Crayon pixel : chaque segment est tracé cellule par cellule (Bresenham) avec des carrés
+     * de `largeur` pixels entiers, sans anticrénelage. Un seul chemin : pas de surépaisseur aux recouvrements.
+     */
+    private fun drawPixels(c: Canvas, s: Stroke, tint: Int?, alphaMul: Float) {
+        val a = (Color.alpha(s.color) * alphaMul).toInt().coerceIn(0, 255)
+        if (a == 0) return
+        pixPath.rewind()
+        val w = PixelBrush.size(s.width)
+        PixelBrush.cells(s.points) { cx, cy ->
+            val x0 = (cx - (w - 1) / 2).toFloat(); val y0 = (cy - (w - 1) / 2).toFloat()
+            pixPath.addRect(x0, y0, x0 + w, y0 + w, Path.Direction.CW)
+        }
+        pixPaint.color = tint ?: s.color
+        pixPaint.alpha = a
+        pixPaint.maskFilter = mask
+        c.drawPath(pixPath, pixPaint)
+    }
+
     fun drawStroke(c: Canvas, s: Stroke, tint: Int?, alphaMul: Float) {
         when (s.kind) {
             ShapeKind.TEXT -> { if (partMode != PART_FILL) drawText(c, s, tint, alphaMul); return }
@@ -346,6 +375,7 @@ class Renderer {
             return
         }
         if (s.style == BrushStyle.SCATTER) { drawScatter(c, s, tint, alphaMul); return }
+        if (s.style == BrushStyle.PIXEL) { drawPixels(c, s, tint, alphaMul); return }
         val a = (Color.alpha(s.color) * alphaMul).toInt().coerceIn(0, 255)
         if (a == 0) return
         line.color = tint ?: s.color
@@ -367,7 +397,7 @@ class Renderer {
                 needLayer = true
                 alpha = (a * 0.6f).toInt()
             }
-            BrushStyle.CALLIGRAPHY, BrushStyle.SCATTER -> {}
+            BrushStyle.CALLIGRAPHY, BrushStyle.SCATTER, BrushStyle.PIXEL -> {}
             BrushStyle.AIRBRUSH -> {
                 if (mask == null) line.maskFilter = BlurMaskFilter(max(1f, s.width * 0.5f), BlurMaskFilter.Blur.NORMAL)
                 alpha = (a * 0.75f).toInt()

@@ -100,6 +100,8 @@ class Editor(initial: Project) {
     /** Chemin de mouvement (coordonnées de scène), défini depuis un trait sélectionné. */
     var motionPath: FloatArray? = null
     var showGrid = false
+    /** Grille des pixels affichée quand la vue est très agrandie (≥ 800 %). */
+    var pixelGrid = true
     var mirrorView = false
     /** Symétrie de dessin : 0 = non, 1 = axe vertical, 2 = axe horizontal, 3 = double. */
     var symmetry = 0
@@ -1046,6 +1048,38 @@ class Editor(initial: Project) {
         l.opacity = 0.6f
         project.layers.add(0, l)
         layerIndex += 1
+        notifyChanged()
+    }
+
+    /**
+     * Papier calque : l'image est posée tout en bas, estompée, verrouillée et marquée « guide »
+     * (visible dans l'éditeur, jamais exportée). Un calque d'encrage vide est créé tout en haut
+     * et sélectionné, avec le pinceau : on dessine directement par-dessus le modèle.
+     */
+    fun addTracingImage(bmp: Bitmap, data: String, opacity: Float = 0.35f): Layer {
+        checkpoint()
+        val img = Layer("Modèle à calquer", LayerType.IMAGE)
+        img.image = bmp
+        img.imageData = data
+        img.opacity = opacity.coerceIn(0.05f, 1f)
+        img.locked = true
+        img.guide = true
+        project.layers.add(0, img)
+        val ink = Layer(nextLayerName("Encrage"))
+        ink.drawings[0] = Drawing("1")
+        project.layers.add(ink)
+        layerIndex = project.layers.size - 1
+        clearSelection()
+        tool = Tool.BRUSH
+        notifyChanged()
+        return ink
+    }
+
+    /** Active ou retire le statut « guide » (papier calque non exporté) d'un calque. */
+    fun setGuide(l: Layer, on: Boolean) {
+        if (l.guide == on) return
+        checkpoint()
+        l.guide = on
         notifyChanged()
     }
 

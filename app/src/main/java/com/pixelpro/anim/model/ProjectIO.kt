@@ -75,6 +75,7 @@ object ProjectIO {
         l.sourceCharacter?.let { lo.put("srcChar", it) }
         if (l.characterRoot) lo.put("charRoot", true)
         l.patchOnto?.let { lo.put("patch", it); if (l.patchLine) lo.put("patchLine", true) }
+        if (l.guide) lo.put("guide", true)
         l.syncWith?.let { lo.put("sync", it) }
         l.cloneOf?.let { lo.put("cloneOf", it) }
         l.deformer?.let { d ->
@@ -279,6 +280,7 @@ object ProjectIO {
         l.visible = lo.optBoolean("visible", true)
         l.opacity = lo.optDouble("opacity", 1.0).toFloat()
         l.locked = lo.optBoolean("locked", false)
+        l.guide = lo.optBoolean("guide", false)
         l.parentId = lo.optString("parent", "").ifEmpty { null }
         lo.optJSONArray("pivot")?.let { l.pivotX = it.getDouble(0).toFloat(); l.pivotY = it.getDouble(1).toFloat() }
         l.depth = lo.optDouble("depth", 1.0).toFloat()

@@ -175,6 +175,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         fitted = true
         fittedFor = "${p.width}x${p.height}"
         cacheDirty = true
+        onZoomChanged?.let { cb -> post { cb(zoomLevel()) } }
     }
 
     // ------------------------------------------------------------------ Dessin de la vue
@@ -201,17 +202,56 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             for (st in withSymmetry(s)) renderer.drawStroke(c, decorate(st), null, 1f)
             c.restore()
         }
+        if (editor.pixelGrid && zoomLevel() >= PIXEL_GRID_ZOOM) drawPixelGrid(c)
         if (editor.symmetry != 0) drawSymmetryGuides(c)
         if (editor.showGrid) drawGrid(c)
         if (editor.perspective > 0) drawPerspective(c)
         if (editor.tool == Tool.ERASER && cursorX >= 0f) {
-            c.drawCircle(cursorX, cursorY, eraserRadiusLocal() * viewM.mapRadius(1f), cursorPaint)
+            if (pixelMode) drawPixelCursor(c, cursorX, cursorY)
+            else c.drawCircle(cursorX, cursorY, eraserRadiusLocal() * viewM.mapRadius(1f), cursorPaint)
         }
         if (editor.tool == Tool.CUTTER && cursorX >= 0f) c.drawCircle(cursorX, cursorY, 10f * density, cursorPaint)
         if (editor.tool == Tool.TRANSFORM && layer != null) { drawMotionPath(c, layer); drawDeformer(c, layer); drawPivot(c, layer) }
         if (editor.tool == Tool.BONE && layer != null) drawBones(c, layer)
         if (editor.tool == Tool.SELECT) drawSelection(c)
         if (editor.tool == Tool.POLYLINE && poly.size >= 2) drawPolyHint(c)
+    }
+
+    private val pixelGridPaint = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 0f; color = 0x40707A8A }
+
+    /** Grille des pixels de la feuille (zoom fort) : une case = un pixel de l'image finale. */
+    private fun drawPixelGrid(c: Canvas) {
+        val p = editor.project
+        val inv = Matrix()
+        if (!viewM.invert(inv)) return
+        val q = floatArrayOf(0f, 0f, width.toFloat(), 0f, width.toFloat(), height.toFloat(), 0f, height.toFloat())
+        inv.mapPoints(q)
+        val x0 = kotlin.math.floor(maxOf(0f, minOf(q[0], q[2], q[4], q[6]))).toInt()
+        val x1 = kotlin.math.ceil(minOf(p.width.toFloat(), maxOf(q[0], q[2], q[4], q[6]))).toInt()
+        val y0 = kotlin.math.floor(maxOf(0f, minOf(q[1], q[3], q[5], q[7]))).toInt()
+        val y1 = kotlin.math.ceil(minOf(p.height.toFloat(), maxOf(q[1], q[3], q[5], q[7]))).toInt()
+        if (x1 <= x0 || y1 <= y0 || (x1 - x0) > 600 || (y1 - y0) > 600) return
+        c.save()
+        c.concat(viewM)
+        for (x in x0..x1) c.drawLine(x.toFloat(), y0.toFloat(), x.toFloat(), y1.toFloat(), pixelGridPaint)
+        for (y in y0..y1) c.drawLine(x0.toFloat(), y.toFloat(), x1.toFloat(), y.toFloat(), pixelGridPaint)
+        c.restore()
+    }
+
+    /** Curseur de la gomme pixel : le carré exact qui sera effacé. */
+    private fun drawPixelCursor(c: Canvas, vx: Float, vy: Float) {
+        if (!computeToLocal()) return
+        val lp = local(vx, vy)
+        val w = com.pixelpro.anim.engine.PixelBrush.size(editor.brushSize)
+        val cx = kotlin.math.floor(lp[0]).toInt() - (w - 1) / 2; val cy = kotlin.math.floor(lp[1]).toInt() - (w - 1) / 2
+        c.save()
+        c.concat(localToView())
+        cursorPaint.strokeWidth.let { sw ->
+            cursorPaint.strokeWidth = 0f
+            c.drawRect(cx.toFloat(), cy.toFloat(), (cx + w).toFloat(), (cy + w).toFloat(), cursorPaint)
+            cursorPaint.strokeWidth = sw
+        }
+        c.restore()
     }
 
     private fun drawGrid(c: Canvas) {
@@ -574,6 +614,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         opts.onionFilter = editor.onionMarks
         opts.onionOutline = editor.onionOutline
         opts.drawBackground = true
+        opts.showGuides = true
+        opts.pixelated = zoomLevel() >= 3f
         renderer.renderFrame(cc, p, editor.frame, opts)
         cc.restore()
         val q = floatArrayOf(0f, 0f, p.width.toFloat(), 0f, p.width.toFloat(), p.height.toFloat(), 0f, p.height.toFloat())
@@ -694,7 +736,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
     private fun moveView(e: MotionEvent) {
         var s = dist(e) / startDist
         val base = startM.mapRadius(1f)
-        s = (base * s).coerceIn(0.03f, 40f) / base
+        s = (base * s).coerceIn(MIN_ZOOM, MAX_ZOOM) / base
         val mx = (e.getX(0) + e.getX(1)) / 2f
         val my = (e.getY(0) + e.getY(1)) / 2f
         val da = norm(angle(e) - startAngle)
@@ -704,6 +746,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         viewM.postTranslate(mx - startMidX, my - startMidY)
         cacheDirty = true
         invalidate()
+        onZoomChanged?.invoke(zoomLevel())
     }
 
     /** Rotation de vue proche de 0/90/180/270° : alignement automatique. */
@@ -774,7 +817,44 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     private fun color2(): Int = (editor.color2 and 0x00FFFFFF) or ((editor.opacity * 255).toInt().coerceIn(1, 255) shl 24)
 
-    private fun eraserRadiusLocal() = max(editor.brushSize, 6f)
+    /** Crayon pixel actif : dessin et gomme calés sur la grille des pixels. */
+    private val pixelMode get() = editor.brushStyle == com.pixelpro.anim.model.BrushStyle.PIXEL
+
+    /** Rayon de la gomme (unités du calque). En mode pixel : exactement la largeur du carré (1 px = 1 pixel). */
+    private fun eraserRadiusLocal() =
+        if (pixelMode) com.pixelpro.anim.engine.PixelBrush.size(editor.brushSize) / 2f - 0.01f
+        else max(editor.brushSize, 0.5f)
+
+    private var lastEX = 0f
+    private var lastEY = 0f
+
+    /** Gomme le long du segment parcouru depuis le dernier point : pas de trou quand le doigt va vite. */
+    private fun eraseTo(lx: Float, ly: Float) {
+        val d = hypot(lx - lastEX, ly - lastEY)
+        val step = max(0.35f, eraserRadiusLocal() * 0.5f)
+        val n = kotlin.math.min(80, kotlin.math.ceil(d / step).toInt())
+        val x0 = lastEX; val y0 = lastEY
+        for (k in 1..n) eraseAt(x0 + (lx - x0) * k / n, y0 + (ly - y0) * k / n)
+        if (n == 0) eraseAt(lx, ly)
+        lastEX = lx; lastEY = ly
+    }
+
+    /** Niveau de zoom : pixels d'écran par pixel de la feuille (1 = 100 %). */
+    fun zoomLevel(): Float = viewM.mapRadius(1f)
+
+    /** Appelé quand le zoom change (pastille « 100 % »). */
+    var onZoomChanged: ((Float) -> Unit)? = null
+
+    /** Zoom exact autour du centre de la vue (ou d'un point donné). */
+    fun zoomTo(z: Float, sx: Float = width / 2f, sy: Float = height / 2f) {
+        if (width == 0) return
+        if (!fitted) fit()
+        val k = z.coerceIn(MIN_ZOOM, MAX_ZOOM) / zoomLevel()
+        viewM.postScale(k, k, sx, sy)
+        cacheDirty = true
+        invalidate()
+        onZoomChanged?.invoke(zoomLevel())
+    }
 
     private fun toolDown(x: Float, y: Float, pr0: Float) {
         val l = editor.layer
@@ -817,6 +897,7 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
                     Tool.BRUSH -> {
                         pts.clear(); prs.clear()
                         smX = lp[0]; smY = lp[1]
+                        if (pixelMode) { smX = com.pixelpro.anim.engine.PixelBrush.snap(smX); smY = com.pixelpro.anim.engine.PixelBrush.snap(smY) }
                         pts.add(smX); pts.add(smY); prs.add(pr)
                         hasPressure = pr != 1f
                         updateLive()
@@ -827,7 +908,10 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
                         erasedOnce = false
                         eraseTrail.clear()
                         cursorX = x; cursorY = y
-                        eraseAt(lp[0], lp[1])
+                        var ex = lp[0]; var ey = lp[1]
+                        if (pixelMode) { ex = com.pixelpro.anim.engine.PixelBrush.snap(ex); ey = com.pixelpro.anim.engine.PixelBrush.snap(ey) }
+                        lastEX = ex; lastEY = ey
+                        eraseAt(ex, ey)
                     }
                     Tool.POLYLINE -> updatePolyLive(lp[0], lp[1])
                     Tool.CUTTER -> { cutOnce = false; cursorX = x; cursorY = y; cutAtView(x, y) }
@@ -852,6 +936,14 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             Tool.CUTTER -> { cursorX = x; cursorY = y; cutAtView(x, y) }
             Tool.BRUSH -> {
                 val lp = local(x, y)
+                if (pixelMode) {
+                    // Crayon pixel : pas de lissage, un point par pixel nouveau
+                    val sx = com.pixelpro.anim.engine.PixelBrush.snap(lp[0]); val sy = com.pixelpro.anim.engine.PixelBrush.snap(lp[1])
+                    if (sx == pts[pts.size - 2] && sy == pts[pts.size - 1]) return
+                    pts.add(sx); pts.add(sy); prs.add(1f)
+                    updateLive(); invalidate()
+                    return
+                }
                 val k = 1f - editor.smoothing * 0.85f
                 smX += (lp[0] - smX) * k
                 smY += (lp[1] - smY) * k
@@ -877,7 +969,17 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
             Tool.ERASER -> {
                 cursorX = x; cursorY = y
                 val lp = local(x, y)
-                eraseAt(lp[0], lp[1])
+                if (pixelMode) {
+                    // Gomme pixel : on passe par le centre de chaque pixel traversé
+                    val tx = com.pixelpro.anim.engine.PixelBrush.snap(lp[0]); val ty = com.pixelpro.anim.engine.PixelBrush.snap(lp[1])
+                    if (tx != lastEX || ty != lastEY) {
+                        com.pixelpro.anim.engine.PixelBrush.cells(floatArrayOf(lastEX, lastEY, tx, ty)) { cx, cy ->
+                            val px = cx + 0.5f; val py = cy + 0.5f
+                            if (px != lastEX || py != lastEY) eraseAt(px, py)
+                        }
+                        lastEX = tx; lastEY = ty
+                    }
+                } else eraseTo(lp[0], lp[1])
             }
             Tool.SELECT -> selectMove(x, y)
             Tool.BONE -> editor.layer?.let { boneMove(it, x, y) }
@@ -902,7 +1004,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     private fun updateLive() {
         if (pts.size < 2) return
-        live = Stroke(ShapeKind.FREEHAND, pts.toArray(), if (hasPressure) prs.toArray() else null, strokeColor(), editor.brushSize, style = editor.brushStyle,
+        live = Stroke(ShapeKind.FREEHAND, pts.toArray(), if (hasPressure && !pixelMode) prs.toArray() else null, strokeColor(),
+            if (pixelMode) com.pixelpro.anim.engine.PixelBrush.size(editor.brushSize).toFloat() else editor.brushSize, style = editor.brushStyle,
             pressureFx = editor.pressureFx)
     }
 
@@ -911,7 +1014,8 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
         when (editor.tool) {
             Tool.BRUSH -> {
                 val lp = local(x, y)
-                if (hypot(lp[0] - pts[pts.size - 2], lp[1] - pts[pts.size - 1]) > 0.6f) {
+                if (pixelMode) { lp[0] = com.pixelpro.anim.engine.PixelBrush.snap(lp[0]); lp[1] = com.pixelpro.anim.engine.PixelBrush.snap(lp[1]) }
+                if (hypot(lp[0] - pts[pts.size - 2], lp[1] - pts[pts.size - 1]) > (if (pixelMode) 0.5f else 0.6f)) {
                     pts.add(lp[0]); pts.add(lp[1]); prs.add(prs[prs.size - 1])
                 }
                 updateLive()
@@ -1483,5 +1587,10 @@ class CanvasView(context: Context, private val editor: Editor) : View(context) {
 
     companion object {
         private const val ACCENT = Theme.ACCENT
+        /** Zoom de 3 % à 6 400 % (un pixel de la feuille = 64 pixels d'écran). */
+        const val MIN_ZOOM = 0.03f
+        const val MAX_ZOOM = 64f
+        /** La grille des pixels apparaît à partir de 800 %. */
+        const val PIXEL_GRID_ZOOM = 8f
     }
 }

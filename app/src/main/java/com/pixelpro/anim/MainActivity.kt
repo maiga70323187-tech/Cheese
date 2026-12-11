@@ -139,6 +139,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         editor.speedPressure = prefs.getBoolean("speedPressure", false)
         editor.gradePreview = prefs.getBoolean("gradePreview", true)
         editor.onionOutline = prefs.getBoolean("onionOutline", false)
+        editor.pixelGrid = prefs.getBoolean("pixelGrid", true)
         timelineVisible = prefs.getBoolean("timelineVisible2", false)
         refVisible = prefs.getBoolean("refVisible", false)
         refMode = prefs.getInt("refMode", 0)
@@ -159,6 +160,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .putBoolean("speedPressure", editor.speedPressure)
             .putBoolean("gradePreview", editor.gradePreview)
             .putBoolean("onionOutline", editor.onionOutline)
+            .putBoolean("pixelGrid", editor.pixelGrid)
             .putBoolean("timelineVisible2", timelineVisible)
             .putBoolean("refVisible", refVisible)
             .putInt("refMode", refMode)
@@ -440,6 +442,21 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
     private fun canvasArea(cv: CanvasView): View {
         val frame = android.widget.FrameLayout(this)
         frame.addView(cv, android.widget.FrameLayout.LayoutParams(MATCH, MATCH))
+        // Pastille de zoom : niveau courant ; toucher = 100 % (pixel pour pixel), 800 %, ajuster…
+        val zoomChip = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Theme.TEXT)
+            background = Theme.pill(0xE6FFFFFF.toInt())
+            elevation = 3 * dp
+            setPadding(px(10), px(4), px(10), px(4))
+            text = "100 %"
+            contentDescription = "Niveau de zoom"
+            setOnClickListener { showZoomMenu() }
+        }
+        frame.addView(zoomChip, android.widget.FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).apply {
+            setMargins(px(10), px(10), 0, 0)
+        })
+        cv.onZoomChanged = { z -> zoomChip.text = zoomLabel(z) }
         val ll = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1022,6 +1039,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .item("blend", if (editor.project.poseSliders.isEmpty()) "Mélanger des poses…" else "Curseurs de poses (${editor.project.poseSliders.size})…",
                 "Tête de face ↔ trois-quarts ↔ profil, avec un curseur") { dialogs.showPoseBlend() }
             .section("Importer")
+            .item("pencil", "Calquer une image", "Papier calque : le modèle est estompé sous un calque d'encrage, et jamais exporté") { pickImage(REQ_TRACE) }
             .item("image", "Ajouter une image", "Référence, décor, rotoscopie") { pickImage() }
             .item("sound", "Son : voix, musique, bruitages…") { dialogs.showAudio { pickAudio() } }
             .section("Mise en scène")
@@ -1260,6 +1278,10 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         if (l.type == LayerType.IMAGE) actions += "🖊  Vectoriser le dessin numérisé…" to { dialogs.vectorize(i) }
         actions += "✏️  Renommer" to { showRenameLayer(i) }
         actions += "🌓  Opacité (${(l.opacity * 100).roundToInt()} %)" to { showLayerOpacity(i) }
+        if (l.type != LayerType.CAMERA) actions += (if (l.guide) "📄  Papier calque : non exporté ✓ (rendre exportable)" else "📄  Papier calque (visible ici, jamais exporté)") to {
+            editor.setGuide(l, !l.guide)
+            toast(if (l.guide) "« ${l.name} » ne sera pas exporté" else "« ${l.name} » sera exporté")
+        }
         if (l.type != LayerType.CAMERA) actions += "⧉  Dupliquer le calque" to { editor.duplicateLayer(i) }
         if (l.type == LayerType.VECTOR) {
             if (l.cloneSource == null) actions += "🔗  Cloner (dessins partagés : mains gauche/droite)" to {
@@ -1412,14 +1434,14 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
 
     // ------------------------------------------------------------------ Import d'image
 
-    private fun pickImage() {
+    private fun pickImage(req: Int = REQ_IMAGE) {
         val i = Intent(Intent.ACTION_GET_CONTENT).apply {
             type = "image/*"
             addCategory(Intent.CATEGORY_OPENABLE)
         }
         try {
             @Suppress("DEPRECATION")
-            startActivityForResult(Intent.createChooser(i, "Choisir une image"), REQ_IMAGE)
+            startActivityForResult(Intent.createChooser(i, if (req == REQ_TRACE) "Choisir l'image à calquer" else "Choisir une image"), req)
         } catch (e: ActivityNotFoundException) {
             toast("Aucune application de galerie disponible")
         }
@@ -1487,6 +1509,19 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             }.start()
             return
         }
+        if (requestCode == REQ_TRACE && resultCode == RESULT_OK && uri != null) {
+            toast("Préparation du papier calque…")
+            Thread {
+                try {
+                    val bmp = decodeSampled(uri, 2048)
+                    val enc = ProjectIO.encodeBitmap(bmp)
+                    runOnUiThread { startTracing(bmp, enc) }
+                } catch (e: Exception) {
+                    runOnUiThread { alert("Import impossible", e.message ?: e.toString()) }
+                }
+            }.start()
+            return
+        }
         if (requestCode == REQ_AUDIO && resultCode == RESULT_OK && uri != null) {
             dialogs.importAudio(uri, displayName(uri))
             return
@@ -1512,6 +1547,54 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
                 runOnUiThread { alert("Import impossible", e.message ?: e.toString()) }
             }
         }.start()
+    }
+
+    private fun zoomLabel(z: Float): String {
+        val pc = z * 100f
+        return if (pc < 10f) String.format(java.util.Locale.FRANCE, "%.1f %%", pc) else "${pc.roundToInt()} %"
+    }
+
+    /** Niveaux de zoom exacts : de l'écran entier jusqu'au pixel (6 400 %). */
+    private fun showZoomMenu() {
+        val cv = canvasView ?: return
+        val levels = listOf(1f, 2f, 4f, 8f, 16f, 32f, 64f)
+        val items = listOf("Ajuster à l'écran") + levels.map { z ->
+            when (z) {
+                1f -> "100 % : 1 pixel de l'image = 1 pixel de l'écran"
+                8f -> "800 % : grille des pixels"
+                64f -> "6 400 % (maximum)"
+                else -> zoomLabel(z)
+            }
+        }
+        AlertDialog.Builder(this).setTitle("Zoom (actuel : ${zoomLabel(cv.zoomLevel())})")
+            .setItems(items.toTypedArray()) { _, w -> if (w == 0) cv.resetView() else cv.zoomTo(levels[w - 1]) }
+            .setNegativeButton("Fermer", null).show()
+    }
+
+    /** Papier calque : modèle estompé et verrouillé en dessous, calque d'encrage au-dessus, réglage immédiat de l'opacité. */
+    private fun startTracing(bmp: Bitmap, enc: String) {
+        val ink = editor.addTracingImage(bmp, enc)
+        val img = editor.project.layers.first()
+        refreshUi()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(20), px(8), px(20), 0) }
+        box.addView(TextView(this).apply {
+            text = "Le modèle est posé sous le calque « ${ink.name} », verrouillé et estompé. Dessinez par-dessus avec le pinceau.\n\n" +
+                "Il reste visible pendant le travail mais n'apparaît pas dans les exports (vidéo, GIF, images, SVG)."
+            setTextColor(Theme.TEXT)
+        })
+        box.addView(slider("Visibilité du modèle %", 5, 100, (img.opacity * 100).roundToInt(), MATCH) {
+            img.opacity = it / 100f; editor.notifyChanged()
+        })
+        AlertDialog.Builder(this).setTitle("Papier calque prêt")
+            .setView(box)
+            .setPositiveButton("Dessiner", null)
+            .setNeutralButton("Crayon pixel") { _, _ ->
+                editor.brushStyle = com.pixelpro.anim.model.BrushStyle.PIXEL
+                if (editor.brushSize > 4f) editor.brushSize = 1f
+                editor.notifyChanged(); refreshUi()
+                toast("Crayon pixel : zoomez à deux doigts pour travailler au pixel près")
+            }
+            .show()
     }
 
     private fun decodeSampled(uri: Uri, maxDim: Int): Bitmap {
@@ -1993,6 +2076,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         private const val REQ_AUDIO = 42
         private const val REQ_REFERENCE = 43
         private const val REQ_GRAIN = 44
+        private const val REQ_TRACE = 46
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val BG = Theme.BG

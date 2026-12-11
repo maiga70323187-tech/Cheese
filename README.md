@@ -10,9 +10,22 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-3.0.0.apk`](dist/PixelProAnim-3.0.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-3.1.0.apk`](dist/PixelProAnim-3.1.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
+
+## Nouveautés v3.1.0
+
+| Fonction | Où la trouver |
+|---|---|
+| **Zoom jusqu'au pixel** | Pincer à deux doigts jusqu'à 6 400 % (au lieu de 4 000 %). Pastille du zoom en haut à gauche : toucher pour « Ajuster à l'écran », « 100 % » (1 pixel de l'image = 1 pixel de l'écran), 200 % à 6 400 %. Dès 300 %, les images restent nettes (pixels carrés, sans flou) ; dès 800 %, la grille des pixels s'affiche (désactivable : menu ⋮ › Grille › Plus) |
+| **Crayon pixel** | Pinceau › style « Crayon pixel (net, au pixel près) » : chaque point se cale au centre d'un pixel, sans lissage ni flou ; taille 1 = un seul pixel, taille 3 = carré de 3 × 3 |
+| **Gomme précise** | La gomme descend à 1 (au lieu de 6 minimum) et ne laisse plus de trous quand le doigt va vite. Avec le crayon pixel actif, elle efface exactement un carré de pixels (curseur carré) |
+| **Calquer une image** (papier calque) | Menu ⋮ › Importer › « Calquer une image » : l'image est posée en bas, estompée (35 %, réglable tout de suite), verrouillée ; un calque « Encrage » est créé au-dessus avec le pinceau. Le modèle reste visible pendant le travail mais **n'est jamais exporté** (vidéo, GIF, images, SVG). Tout calque peut devenir papier calque : Calques › ⋮ › « Papier calque » |
+
+| Papier calque | Zoom 1 600 % et crayon pixel |
+|---|---|
+| <img src="docs/captures/ui_v31_tracing.png" width="220"> | <img src="docs/captures/ui_v31_pixel.png" width="220"> |
 
 ## Nouveautés v3.0.0 (d'après un tutoriel de *rigging* de personnage)
 
@@ -94,7 +107,7 @@ Direction artistique « carnet à feuilleter », pensée pour le téléphone et 
 - le mode **pro** (feuille d'exposition des calques, clés, sons) reste à un geste : bouton Calques ;
 - **accueil** : cartes de projets avec badges durée / cadence, barre du bas avec grand bouton « + ».
 
-## Fonctions (v3.0.0)
+## Fonctions (v3.1.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :

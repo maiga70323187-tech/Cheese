@@ -40,7 +40,9 @@ object PressureFx {
 enum class BrushStyle(val label: String) {
     SMOOTH("Pinceau lisse"), PENCIL("Crayon (grain)"), MARKER("Marqueur"), AIRBRUSH("Aérographe (flou)"),
     CALLIGRAPHY("Calligraphie (plume biseautée)"),
-    SCATTER("Pinceau texturé (empreintes dispersées)")
+    SCATTER("Pinceau texturé (empreintes dispersées)"),
+    /** Crayon pixel : points calés sur la grille des pixels, carrés nets sans lissage (pixel art, retouches au pixel près). */
+    PIXEL("Crayon pixel (net, au pixel près)")
 }
 
 enum class FillType(val label: String) {
@@ -635,6 +637,8 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
     var visible = true
     var opacity = 1f
     var locked = false
+    /** Calque guide (papier calque) : visible dans l'éditeur, jamais rendu dans les exports. */
+    var guide = false
 
     /** Calque parent (hiérarchie de pegs : bras → avant-bras → main). */
     var parentId: String? = null
@@ -758,7 +762,7 @@ class Layer(var name: String, val type: LayerType = LayerType.VECTOR, var id: St
     /** Copie profonde ; les dessins partagés le restent dans la copie. */
     fun deepCopy(keepId: Boolean = true, map: IdentityHashMap<Drawing, Drawing> = IdentityHashMap()): Layer {
         val l = Layer(name, type, if (keepId) id else newId())
-        l.visible = visible; l.opacity = opacity; l.locked = locked
+        l.visible = visible; l.opacity = opacity; l.locked = locked; l.guide = guide
         l.parentId = parentId; l.pivotX = pivotX; l.pivotY = pivotY; l.depth = depth
         l.rotMin = rotMin; l.rotMax = rotMax; l.sourceCharacter = sourceCharacter; l.characterRoot = characterRoot
         l.blend = blend; l.clip = clip; l.clipInvert = clipInvert; l.effects = effects; l.particles = particles

@@ -839,6 +839,7 @@ class EditorDialogs(private val h: DialogHost) {
     fun showViewOptions(onReset: () -> Unit) {
         val (scroll, b) = box()
         b.addView(CheckBox(a).apply { text = "Grille (tiers, centre, zones de sécurité titres / action)"; isChecked = e.showGrid; setOnCheckedChangeListener { _, c -> e.showGrid = c; e.notifyChanged() } })
+        b.addView(CheckBox(a).apply { text = "Grille des pixels quand on zoome fort (800 % et plus)"; isChecked = e.pixelGrid; setOnCheckedChangeListener { _, c -> e.pixelGrid = c; e.notifyChanged() } })
         b.addView(CheckBox(a).apply { text = "Affichage miroir (vérifier les proportions)"; isChecked = e.mirrorView; setOnCheckedChangeListener { _, c -> e.mirrorView = c; e.notifyChanged() } })
         b.addView(CheckBox(a).apply { text = "Table lumineuse : pelure d'oignon sur tous les calques"; isChecked = e.onionAll; setOnCheckedChangeListener { _, c -> e.onionAll = c; e.notifyChanged() } })
         b.addView(label("Guides de perspective"))

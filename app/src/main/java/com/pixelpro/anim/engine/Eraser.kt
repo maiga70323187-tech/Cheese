@@ -77,7 +77,8 @@ object Eraser {
             if (!keep[i]) { i++; continue }
             val a = i
             while (i < n && keep[i]) i++
-            if (i - a >= 2) {
+            // Crayon pixel : un pixel isolé reste un pixel
+            if (i - a >= 2 || (s.style == com.pixelpro.anim.model.BrushStyle.PIXEL && i - a >= 1)) {
                 out.add(s.copy(
                     kind = kind,
                     points = pts.copyOfRange(2 * a, 2 * i),

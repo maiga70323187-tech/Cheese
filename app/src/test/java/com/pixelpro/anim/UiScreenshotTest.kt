@@ -156,6 +156,53 @@ class UiScreenshotTest {
 
     @Test
     @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
+    fun v31Workflow() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        ShadowDialog.getLatestDialog()?.dismiss()
+        idle()
+        val root = a.window.decorView
+        val cv = find(root, CanvasView::class.java)!!
+        val e = a.editor
+        cv.draw(Canvas(Bitmap.createBitmap(cv.width, cv.height, Bitmap.Config.ARGB_8888)))
+        val p = e.project
+        // Modèle à calquer : un personnage simple en couleurs (image de test)
+        val m = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+        Canvas(m).apply {
+            drawColor(android.graphics.Color.WHITE)
+            val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            pt.color = 0xFFFF8A65.toInt(); drawCircle(200f, 150f, 90f, pt)
+            pt.color = 0xFF26C6DA.toInt(); drawRect(130f, 240f, 270f, 400f, pt)
+            pt.color = 0xFF5D1A1A.toInt(); drawArc(110f, 50f, 290f, 200f, 180f, 180f, true, pt)
+            pt.color = android.graphics.Color.BLACK; drawCircle(170f, 150f, 10f, pt); drawCircle(230f, 150f, 10f, pt)
+        }
+        e.addTracingImage(m, com.pixelpro.anim.model.ProjectIO.encodeBitmap(m))
+        // Encrage par-dessus (contour du visage)
+        val d = e.drawingForEdit()!!
+        val r = minOf(p.width, p.height) / 400f
+        val ox = (p.width - 400 * r) / 2f; val oy = (p.height - 400 * r) / 2f
+        val pts = FloatArray(42) { i -> val k = i / 2; val ang = k / 20.0 * Math.PI * 2; if (i % 2 == 0) (ox + (200 + 90 * cos(ang)) * r).toFloat() else (oy + (150 + 90 * sin(ang)) * r).toFloat() }
+        d.strokes.add(com.pixelpro.anim.model.Stroke(com.pixelpro.anim.model.ShapeKind.FREEHAND, pts, null, 0xFF14213D.toInt(), 5f))
+        e.notifyChanged(); idle()
+        snapshot(a, "ui_v31_tracing.png")
+        // Zoom 1 600 % sur l'œil : pixels nets, grille des pixels, crayon pixel
+        e.brushStyle = com.pixelpro.anim.model.BrushStyle.PIXEL
+        e.brushSize = 1f
+        val eye = floatArrayOf(ox + 170 * r, oy + 150 * r)
+        d.strokes.add(com.pixelpro.anim.model.Stroke(com.pixelpro.anim.model.ShapeKind.FREEHAND,
+            floatArrayOf(kotlin.math.floor(eye[0]) - 7.5f, kotlin.math.floor(eye[1]) + 9.5f, kotlin.math.floor(eye[0]) + 6.5f, kotlin.math.floor(eye[1]) + 4.5f),
+            null, 0xFFE53935.toInt(), 1f, style = com.pixelpro.anim.model.BrushStyle.PIXEL))
+        e.notifyChanged(); idle()
+        cv.zoomTo(1f)
+        val vm = CanvasView::class.java.getDeclaredField("viewM").apply { isAccessible = true }.get(cv) as android.graphics.Matrix
+        val q = eye.copyOf(); vm.mapPoints(q)
+        vm.postTranslate(cv.width / 2f - q[0], cv.height / 2f - q[1])
+        cv.zoomTo(16f)
+        idle()
+        snapshot(a, "ui_v31_pixel.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
     fun advancedWorkflow() {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         ShadowDialog.getLatestDialog()?.dismiss()
