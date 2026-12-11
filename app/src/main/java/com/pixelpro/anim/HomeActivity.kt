@@ -49,6 +49,18 @@ class HomeActivity : Activity() {
         repo = ProjectRepository(this)
         charRepo = ProjectRepository(this, "characters")
         render()
+        if (savedInstanceState == null) showWhatsNew()
+    }
+
+    /** Après chaque mise à jour : fenêtre « Nouveautés » (une seule fois par version), preuve que la nouvelle version est installée. */
+    private fun showWhatsNew() {
+        val prefs = getSharedPreferences("pixelpro_anim", MODE_PRIVATE)
+        val v = BuildConfigCompat.versionName(this)
+        if (v.isEmpty() || prefs.getString("whatsNewSeen", "") == v) return
+        prefs.edit().putString("whatsNewSeen", v).apply()
+        AlertDialog.Builder(this).setTitle("Nouveautés de la version $v")
+            .setMessage(WHATS_NEW)
+            .setPositiveButton("OK", null).show()
     }
 
     override fun onResume() {
@@ -546,6 +558,14 @@ class HomeActivity : Activity() {
     }
 
     companion object {
+        const val WHATS_NEW =
+            "• Calque automatique : dans un projet, menu ⋮ (en haut à droite) › Importer › « Calquer une image (automatique) ». " +
+                "L'application redessine l'image toute seule en vectoriel (couleurs et contours, ou dessin au trait), prête à animer. " +
+                "Pour une image déjà importée : Calques › ⋮ du calque image › « Calque automatique ».\n\n" +
+                "• Pastille du zoom en haut à gauche de la feuille (ex. « 39 % ») : touchez-la pour 100 % (pixel pour pixel) jusqu'à 6 400 %. " +
+                "Ou pincez à deux doigts. Dès 800 %, la grille des pixels apparaît.\n\n" +
+                "• Crayon pixel : outil Pinceau, puis touchez « Pinceau lisse » dans la barre du bas › « Crayon pixel (net, au pixel près) ».\n\n" +
+                "• Gomme : taille 1 possible, sans trous ; avec le crayon pixel, elle efface un carré exact."
         private const val REQ_IMPORT = 51
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT

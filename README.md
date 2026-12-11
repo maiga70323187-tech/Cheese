@@ -10,9 +10,20 @@ Application Android originale d'animation 2D vectorielle. Elle reprend les **pri
 
 ## Installer l'APK
 
-1. Copier [`dist/PixelProAnim-3.1.0.apk`](dist/PixelProAnim-3.1.0.apk) sur le téléphone (Android 8.0 ou plus récent).
+1. Copier [`dist/PixelProAnim-3.2.0.apk`](dist/PixelProAnim-3.2.0.apk) sur le téléphone (Android 8.0 ou plus récent).
 2. L'ouvrir et autoriser « Installer des applications inconnues » pour le gestionnaire de fichiers ou le navigateur.
 3. Play Protect peut afficher un avertissement, car l'APK est signé avec une **clé de démonstration**. Choisir « Installer quand même ».
+
+## Nouveautés v3.2.0
+
+| Fonction | Où la trouver |
+|---|---|
+| **Calque automatique** | Menu ⋮ › Importer › « Calquer une image (automatique) », ou Calques › ⋮ d'un calque image › « Calque automatique ». L'application redessine l'image toute seule en dessin vectoriel modifiable et animable. 4 résultats : couleurs et contours (dessin animé), dessin au trait, couleurs seules, traits sombres (dessin papier photographié). Réglages : détail (simple, normal, fin), épaisseur et couleur des contours, retrait du fond uni, image gardée dessous en papier calque (jamais exportée) |
+| **Fenêtre « Nouveautés »** | Au premier lancement après chaque mise à jour : elle confirme que la nouvelle version est installée |
+
+Méthode : réduction des couleurs, nettoyage des petites taches, retrait du fond relié au bord (le blanc des yeux reste), une zone vectorielle par couleur, contours chaînés en lignes continues et lissées, détails fins (bouche, nez, plis) repérés à part.
+
+<img src="docs/captures/ui_v32_autotrace.png" width="220">
 
 ## Nouveautés v3.1.0
 
@@ -107,7 +118,7 @@ Direction artistique « carnet à feuilleter », pensée pour le téléphone et 
 - le mode **pro** (feuille d'exposition des calques, clés, sons) reste à un geste : bouton Calques ;
 - **accueil** : cartes de projets avec badges durée / cadence, barre du bas avec grand bouton « + ».
 
-## Fonctions (v3.1.0)
+## Fonctions (v3.2.0)
 
 - **Accueil « Mes projets »** : vignettes, création rapide par format, renommer, dupliquer, exporter / importer (.ppa), supprimer.
 - **Dessin** :

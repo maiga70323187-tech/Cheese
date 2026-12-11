@@ -203,6 +203,40 @@ class UiScreenshotTest {
 
     @Test
     @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
+    fun v32Workflow() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        ShadowDialog.getLatestDialog()?.dismiss()
+        idle()
+        val e = a.editor
+        val cv = find(a.window.decorView, CanvasView::class.java)!!
+        cv.draw(Canvas(Bitmap.createBitmap(cv.width, cv.height, Bitmap.Config.ARGB_8888)))
+        // Image de test : personnage simple en couleurs avec contours fins, sur fond blanc
+        val m = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888)
+        Canvas(m).apply {
+            drawColor(android.graphics.Color.WHITE)
+            val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            fun shape(col: Int, f: (android.graphics.Paint) -> Unit) {
+                pt.style = android.graphics.Paint.Style.FILL; pt.color = col; f(pt)
+                pt.style = android.graphics.Paint.Style.STROKE; pt.strokeWidth = 4f; pt.color = 0xFF3E2723.toInt(); f(pt)
+            }
+            shape(0xFF26C6DA.toInt()) { drawRoundRect(200f, 330f, 400f, 560f, 40f, 40f, it) }
+            shape(0xFFFF8A65.toInt()) { drawCircle(300f, 220f, 120f, it) }
+            shape(0xFF5D1A1A.toInt()) { drawArc(170f, 90f, 430f, 260f, 180f, 180f, true, it) }
+            shape(android.graphics.Color.WHITE) { drawOval(240f, 200f, 285f, 250f, it); drawOval(315f, 200f, 360f, 250f, it) }
+            pt.style = android.graphics.Paint.Style.FILL; pt.color = 0xFF212121.toInt(); drawCircle(265f, 228f, 10f, pt); drawCircle(335f, 228f, 10f, pt)
+            pt.style = android.graphics.Paint.Style.STROKE; pt.strokeWidth = 4f; pt.color = 0xFF6D2B12.toInt()
+            drawArc(255f, 255f, 345f, 305f, 20f, 140f, false, pt)
+        }
+        val p = e.project
+        val rect = com.pixelpro.anim.engine.Renderer().imageRect(m, p, android.graphics.RectF())
+        val strokes = com.pixelpro.anim.engine.AutoTrace.trace(m, rect)
+        e.addAutoTraced(m, com.pixelpro.anim.model.ProjectIO.encodeBitmap(m), strokes, keepModel = false)
+        idle()
+        snapshot(a, "ui_v32_autotrace.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h840dp-port-xhdpi")
     fun advancedWorkflow() {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         ShadowDialog.getLatestDialog()?.dismiss()

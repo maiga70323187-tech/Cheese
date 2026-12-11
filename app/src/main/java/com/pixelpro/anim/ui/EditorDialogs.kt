@@ -23,7 +23,7 @@ import com.pixelpro.anim.data.Library
 import com.pixelpro.anim.editor.Editor
 import com.pixelpro.anim.editor.Phoneme
 import com.pixelpro.anim.editor.Tool
-import com.pixelpro.anim.engine.RegionFill
+import com.pixelpro.anim.engine.AutoTrace
 import com.pixelpro.anim.engine.Renderer
 import com.pixelpro.anim.export.AudioTools
 import com.pixelpro.anim.model.AudioClip
@@ -874,32 +874,48 @@ class EditorDialogs(private val h: DialogHost) {
 
     // ------------------------------------------------------------------ Vectorisation
 
-    fun vectorize(i: Int) {
-        val l = e.project.layers.getOrNull(i) ?: return
-        val bmp = l.image ?: run { h.toast("Choisissez un calque image (dessin papier photographié)"); return }
+    /**
+     * Calque automatique : l'application redessine l'image en vectoriel (aplats + contours).
+     * `existing` = calque image déjà présent ; sinon nouvelle image (`enc` = données encodées).
+     * `onManual` (nouvelle image) : propose aussi le papier calque à dessiner soi-même.
+     */
+    fun autoTrace(bmp: android.graphics.Bitmap, enc: String?, existing: Layer?, onManual: (() -> Unit)? = null) {
+        var mode = AutoTrace.Mode.COLORS_LINES
+        var manual = false
+        var detail = 1
+        var width = 3
         var thr = 110
         val (scroll, b) = box()
-        b.addView(note("Transforme les traits sombres de la photo en zones vectorielles (couleur active), sur un nouveau calque. Photo bien éclairée, fond clair conseillé."))
-        b.addView(slider("Seuil de noir", 30, 220, thr) { thr = it })
-        AlertDialog.Builder(a).setTitle("Vectoriser le dessin numérisé").setView(scroll)
-            .setPositiveButton("Vectoriser") { _, _ ->
-                h.toast("Vectorisation…")
+        b.addView(note("L'application redessine l'image toute seule en dessin vectoriel : aplats de couleur et contours, modifiables et animables. Idéal : personnage sur fond clair et uni."))
+        b.addView(label("Résultat"))
+        val choices: List<Any> = AutoTrace.Mode.values().toList() + (if (onManual != null) listOf<Any>("manuel") else emptyList())
+        b.addView(radios(choices, mode as Any, { if (it is AutoTrace.Mode) it.label else "Papier calque seulement (je dessine moi-même)" }) {
+            if (it is AutoTrace.Mode) { mode = it; manual = false } else manual = true
+        })
+        b.addView(label("Niveau de détail"))
+        b.addView(radios(listOf(0, 1, 2), 1, { listOf("Simple", "Normal", "Fin")[it] }, horizontal = true) { detail = it })
+        b.addView(slider("Épaisseur des contours", 1, 12, width) { width = it })
+        b.addView(slider("Seuil de noir (mode traits sombres)", 30, 220, thr) { thr = it })
+        val useColor = CheckBox(a).apply { text = "Contours dans la couleur active (sinon noir)" }
+        val removeBg = CheckBox(a).apply { text = "Retirer le fond uni"; isChecked = true }
+        val keep = CheckBox(a).apply { text = "Garder l'image dessous (estompée, jamais exportée)"; isChecked = true }
+        b.addView(useColor); b.addView(removeBg); b.addView(keep)
+        AlertDialog.Builder(a).setTitle("🪄 Calque automatique").setView(scroll)
+            .setPositiveButton("Calquer") { _, _ ->
+                if (manual) { onManual?.invoke(); return@setPositiveButton }
+                h.toast("Calque automatique en cours…")
                 val p = e.project
-                val rect = Renderer().layerImageRect(l, bmp, p, RectF())
-                val col = e.color or (0xFF shl 24)
+                val rect = if (existing != null) Renderer().layerImageRect(existing, bmp, p, RectF()) else Renderer().imageRect(bmp, p, RectF())
+                val st = AutoTrace.Settings(mode, detail, width.toFloat(),
+                    if (useColor.isChecked) e.color or (0xFF shl 24) else 0xFF1B1B24.toInt(), thr, removeBg.isChecked)
+                val keepModel = keep.isChecked
                 Thread {
-                    val pts = runCatching { RegionFill.vectorize(bmp, thr, rect) }.getOrNull()
+                    val strokes = runCatching { AutoTrace.trace(bmp, rect, st) }.getOrNull()
                     a.runOnUiThread {
-                        if (pts == null || pts.isEmpty()) { h.toast("Aucun trait détecté : augmentez le seuil"); return@runOnUiThread }
-                        val d = Drawing("1", mutableListOf(Stroke(ShapeKind.REGION, pts, null, 0, 0f, col)))
-                        e.addVectorLayer(l.name + " (vectorisé)", d)
-                        e.layer?.let { nl ->
-                            nl.transforms = TreeMap(l.transforms); nl.parentId = l.parentId; nl.pivotX = l.pivotX; nl.pivotY = l.pivotY
-                            nl.drawings = TreeMap<Int, Drawing>().apply { put(0, d) }
-                        }
-                        l.visible = false
-                        e.notifyChanged()
-                        h.toast("Dessin vectorisé (calque image masqué)")
+                        if (strokes.isNullOrEmpty()) { h.toast("Rien à calquer : essayez un autre mode ou plus de détail"); return@runOnUiThread }
+                        if (existing != null) e.autoTraceLayer(existing, strokes, keepModel)
+                        else if (enc != null) e.addAutoTraced(bmp, enc, strokes, keepModel)
+                        h.toast("Calque terminé : ${strokes.size} formes vectorielles sur « ${e.layer?.name} »")
                     }
                 }.start()
             }

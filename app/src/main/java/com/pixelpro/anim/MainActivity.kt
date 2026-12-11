@@ -1039,7 +1039,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             .item("blend", if (editor.project.poseSliders.isEmpty()) "Mélanger des poses…" else "Curseurs de poses (${editor.project.poseSliders.size})…",
                 "Tête de face ↔ trois-quarts ↔ profil, avec un curseur") { dialogs.showPoseBlend() }
             .section("Importer")
-            .item("pencil", "Calquer une image", "Papier calque : le modèle est estompé sous un calque d'encrage, et jamais exporté") { pickImage(REQ_TRACE) }
+            .item("wand", "Calquer une image (automatique)", "L'application redessine l'image en vectoriel : couleurs et contours") { pickImage(REQ_TRACE) }
             .item("image", "Ajouter une image", "Référence, décor, rotoscopie") { pickImage() }
             .item("sound", "Son : voix, musique, bruitages…") { dialogs.showAudio { pickAudio() } }
             .section("Mise en scène")
@@ -1275,7 +1275,7 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
         val actions = ArrayList<Pair<String, () -> Unit>>()
         actions += "⚙️  Propriétés : parent, profondeur, fusion, masque, effets…" to { dialogs.showLayerProperties(i) }
         if (l.type == LayerType.PARTICLES) actions += "✨  Réglages des particules…" to { dialogs.showParticles(i) }
-        if (l.type == LayerType.IMAGE) actions += "🖊  Vectoriser le dessin numérisé…" to { dialogs.vectorize(i) }
+        if (l.type == LayerType.IMAGE && l.image != null) actions += "🪄  Calque automatique (vectoriser l'image)…" to { l.image?.let { dialogs.autoTrace(it, null, l) } }
         actions += "✏️  Renommer" to { showRenameLayer(i) }
         actions += "🌓  Opacité (${(l.opacity * 100).roundToInt()} %)" to { showLayerOpacity(i) }
         if (l.type != LayerType.CAMERA) actions += (if (l.guide) "📄  Papier calque : non exporté ✓ (rendre exportable)" else "📄  Papier calque (visible ici, jamais exporté)") to {
@@ -1510,12 +1510,12 @@ class MainActivity : Activity(), CanvasView.Host, TimelineView.Host, FrameStripV
             return
         }
         if (requestCode == REQ_TRACE && resultCode == RESULT_OK && uri != null) {
-            toast("Préparation du papier calque…")
+            toast("Lecture de l'image…")
             Thread {
                 try {
                     val bmp = decodeSampled(uri, 2048)
                     val enc = ProjectIO.encodeBitmap(bmp)
-                    runOnUiThread { startTracing(bmp, enc) }
+                    runOnUiThread { dialogs.autoTrace(bmp, enc, null) { startTracing(bmp, enc) } }
                 } catch (e: Exception) {
                     runOnUiThread { alert("Import impossible", e.message ?: e.toString()) }
                 }

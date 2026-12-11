@@ -1075,6 +1075,49 @@ class Editor(initial: Project) {
         return ink
     }
 
+    /**
+     * Calque automatique d'une nouvelle image : l'image devient papier calque (estompée, verrouillée, non exportée,
+     * masquée si `keepModel` est faux) et le dessin vectoriel obtenu va sur un calque « Calque auto » en haut.
+     */
+    fun addAutoTraced(bmp: Bitmap, data: String, strokes: List<Stroke>, keepModel: Boolean): Layer {
+        checkpoint()
+        val img = Layer("Modèle à calquer", LayerType.IMAGE)
+        img.image = bmp
+        img.imageData = data
+        img.opacity = 0.35f
+        img.locked = true
+        img.guide = true
+        img.visible = keepModel
+        project.layers.add(0, img)
+        val l = Layer(nextLayerName("Calque auto"))
+        l.drawings[0] = Drawing("1", strokes.toMutableList())
+        project.layers.add(l)
+        layerIndex = project.layers.size - 1
+        clearSelection()
+        notifyChanged()
+        return l
+    }
+
+    /** Calque automatique d'un calque image existant : dessin vectoriel juste au-dessus (mêmes transformations), image en papier calque. */
+    fun autoTraceLayer(src: Layer, strokes: List<Stroke>, keepModel: Boolean): Layer {
+        checkpoint()
+        val l = Layer(nextLayerName("Calque auto"))
+        l.drawings[0] = Drawing("1", strokes.toMutableList())
+        l.transforms = TreeMap(src.transforms)
+        l.parentId = src.parentId
+        l.pivotX = src.pivotX; l.pivotY = src.pivotY
+        val at = (project.layers.indexOf(src) + 1).coerceIn(0, project.layers.size)
+        project.layers.add(at, l)
+        src.guide = true
+        src.locked = true
+        src.opacity = minOf(src.opacity, 0.35f)
+        src.visible = keepModel
+        layerIndex = at
+        clearSelection()
+        notifyChanged()
+        return l
+    }
+
     /** Active ou retire le statut « guide » (papier calque non exporté) d'un calque. */
     fun setGuide(l: Layer, on: Boolean) {
         if (l.guide == on) return
